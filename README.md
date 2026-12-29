@@ -123,7 +123,7 @@ npm run check       # lint, types, file/history/editor checks, production build
 npm run benchmark   # temporary 10,000-card vault; removed afterward
 ```
 
-This first slice targets macOS, Windows and Ubuntu through Electron; desktop interaction has been exercised on macOS. It is not yet a packaged or signed release. Existing `.tag` files open read-only table and Kanban views of cards whose frontmatter `tags` includes that tag. Property editing and Kanban writeback, rich history graphs/cherry-picking, AI integrations, reading workflows, sync, and the community plugin/theme API are not implemented in this preview.
+This first slice targets macOS, Windows and Ubuntu through Electron; desktop interaction has been exercised on macOS. It is not yet a packaged or signed release. Existing `.tag` files open read-only table and Kanban views of cards whose frontmatter `tags` includes that tag. Property editing and Kanban writeback, rich history graphs/cherry-picking, AI integrations, reading workflows, sync, and a community theme API are not implemented in this preview.
 
 Navigation code adapted from the user’s MIT-licensed Obsidian whiteboard plugin is attributed in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
@@ -159,3 +159,7 @@ Insert **Progress bar** with the editor block menu or slash menu, or type a fenc
 `npm test` includes hidden Electron geometry checks for scrollbar stability and matching edge-label preview/edit wrapping. They use a temporary app profile; headless Linux needs `xvfb-run` and runs only this local fixture with Chromium’s sandbox disabled. Interactive native acceptance runs should follow the standard tests sequentially so their windows cannot compete for focus.
 
 `npm run test:reader` runs native Electron checks in a synthetic 20-page PDF workspace, including raster visibility, dragging, middle-button pan, code geometry, empty tasks, progress, language selection, block extraction, zoom and tab switching. Reports live in `.local/reader-check/`; personal workspaces and stable releases are untouched.
+
+## Community plugins
+
+See the [installation and author guide](docs/community-plugins.md) and [Word count example](extensions/word-count).

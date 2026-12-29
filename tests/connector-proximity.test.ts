@@ -21,6 +21,16 @@ test('connector radius is individual, spans elements, and uses board units while
  assert.equal(closestConnector(scene.points,{x:318,y:100},1)?.key,'b:left','snap chooses the closest connector across neighboring elements');
 });
 
+test('a hollow frame accepts anchor drops without claiming its interior',()=>{
+ const frame:Placement={...card('outline',0,0),object:{type:'frame',title:'Group'}};
+ const inner={...card('inner',60,60),width:120,height:80};
+ const scene=connectorScene([inner,frame],p=>p.height);
+ assert.deepEqual(scene.rects.map(r=>r.card.id),['inner']);
+ assert.equal(closestConnector(scene.points,{x:294,y:100},1)?.key,'outline:right');
+ assert.equal(closestConnector(scene.points,{x:180,y:100},1)?.key,'inner:right');
+ assert.equal(closestConnector(scene.points,{x:232,y:100},1),undefined);
+});
+
 test('large connector queries reuse measured geometry for 200 cards plus 200 Text items',()=>{
  const {board,cards}=connectorBenchmarkFixture();let reads=0;const scene=connectorScene(board.cards,p=>{reads++;return p.object?56:p.height;});assert.equal(cards.length,200);assert.equal(board.cards.filter(p=>p.object?.type==='text').length,200);assert.equal(scene.points.length,1600);assert.equal(reads,400);
  for(let i=0;i<200;i++){const point=scene.points[i*4];assert.equal(closestConnector(scene.points,point,1)?.key,point.key);assert.ok(nearbyConnectors(scene.points,point).some(h=>h.point.key===point.key));}

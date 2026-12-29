@@ -1,5 +1,7 @@
 import {marked,type Tokens} from 'marked';
-import type {ReferenceTarget} from './shared';
+import type {Board,ReferenceTarget} from './shared';
+
+export function folderDocumentPath(board:Board){return board.revision||!board.bookshelf?board.path:board.bookshelf.path;}
 
 // A UI mention remains a normal relative Markdown link on disk.
 export function referenceHref(from:string,to:string){
@@ -16,7 +18,7 @@ export function referencePath(from:string,href:string){
   for(const part of link.replaceAll('\\','/').split('/')){
     if(part==='..'){if(!parts.length)return;parts.pop();}else if(part&&part!=='.'){if(part.includes('\0'))return;parts.push(part);}
   }
-  const path=parts.join('/');return /\.(md|whiteboard)$/i.test(path)?path:undefined;
+  const path=parts.join('/');return /\.(md|whiteboard|bookshelf|bookshelf|bookshelf)$/i.test(path)?path:undefined;
 }
 export function wikiToken(source:string):Tokens.Link|undefined {
   const match=/^\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/.exec(source);if(!match)return;
@@ -28,7 +30,10 @@ marked.use({extensions:[{name:'wikiLink',level:'inline',start:source=>source.ind
 
 export function referenceResolver(targets:ReferenceTarget[]){
   const stem=(path:string)=>path.replace(/\.(md|whiteboard)$/i,'').toLocaleLowerCase(),keys=new Map(targets.map(t=>[t.key,t])),paths=new Map(targets.map(t=>[t.path,t])),names=new Map<string,ReferenceTarget[]>(),full=new Map<string,ReferenceTarget[]>();
-  for(const target of targets){for(const [map,name] of [[names,stem(target.path.split('/').at(-1)!)],[full,stem(target.path)]] as const){const values=map.get(name)??[];values.push(target);map.set(name,values);}}
+  for(const target of targets){
+    // Both layout filenames address the same folder, including after one layout is removed.
+    if(target.kind==='board')paths.set(target.path.replace(/\.(whiteboard|bookshelf)$/,(_,ext)=>ext==='bookshelf'?'.whiteboard':'.bookshelf'),target);
+    for(const [map,name] of [[names,stem(target.path.split('/').at(-1)!)],[full,stem(target.path)]] as const){const values=map.get(name)??[];values.push(target);map.set(name,values);}}
   return (from:string,href:string):ReferenceTarget[]=>{
     if(href.startsWith('card:')||href.startsWith('board:')){const target=keys.get(href);return target?[target]:[];}
     if(!href.startsWith('wiki:')){const target=paths.get(referencePath(from,href)??'');return target?[target]:[];}

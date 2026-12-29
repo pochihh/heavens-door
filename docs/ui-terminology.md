@@ -15,15 +15,15 @@ This terminology change does not rename code identifiers, CSS classes, IPC comma
 | Document bar | The row for the current document, containing Breadcrumbs, document navigation and Document tools. |
 | Document tools | The Star and More controls within the Document bar. These are controls within the bar, not a separate bar. |
 | Breadcrumbs | The clickable location trail, such as First Door → Projects → Heaven’s Door. |
-| Action bar | The customizable vertical action strip at the far left. An action can run a command, reveal a View or open Settings. |
+| Action bar | The customizable vertical action strip at the far left. An action can run a command or reveal a View. |
 | Left sidebar / Right sidebar | The collapsible regions beside the Main area. Both support the same capabilities. |
-| Main area | The central region displaying Whiteboard View, Card View, Tag View, Graph View and other content Views. It can be split horizontally or vertically. |
+| Main area | The central region displaying Whiteboard View, Bookshelf View, Card View, Tag View, Graph View and other content Views. It can be split horizontally or vertically. |
 | tabs | The term for a set of tabs sharing one visible View. Do not call it a Tab group. Use the contextual names Document Tabs and View tabs. |
-| View tabs | Tabs for supporting Views, such as Whiteboard explorer, Search, Style and History, usually in a sidebar. A sidebar can contain multiple vertically arranged sets of View tabs. |
+| View tabs | Tabs for supporting Views, such as Workspace explorer, Search, Style and History, usually in a sidebar. A sidebar can contain multiple vertically arranged sets of View tabs. |
 | Tab | An individual selector and its open instance of a View. A Tab is not the underlying file. |
 | View | The interface displayed by an active Tab, such as a whiteboard canvas, card editor, explorer, search or graph. Its name describes its content; its location describes where it appears. |
 | Splitter | A draggable divider for resizing the sidebars or split sections of the Main area or sidebars. |
-| Status bar | The shared bottom row for save, sync and related status. |
+| Status bar | The bottom row with Settings at the far left and save and sync status on the right. |
 
 Use the exact canonical spellings above, including **Document Tabs**, **View tabs**, **Title toolbar**, **Document bar** and **Document tools**. Sentence grammar may change an ordinary plural, but do not substitute another product name.
 
@@ -73,7 +73,7 @@ A **Workspace** is a folder containing cards, whiteboards, tags and attachments,
 | Workspace switcher | The control containing the Workspace name in the Title toolbar. |
 | Workspace menu | The switcher’s dropdown, with registered Workspaces and Manage workspaces. |
 | Workspace manager | The Dialog for opening/registering Workspaces, removing registrations and opening another window. Removing a registration leaves its files intact. |
-| Home | The top-level whiteboard in general discussion. Display its Workspace name; renaming it renames the Workspace and requires a warning. |
+| Home | The top-level folder in general discussion. It can open in either layout. Display its Workspace name and warn before renaming the Workspace. |
 | This computer | Settings scope for app/device preferences. |
 | Workspace specific | Settings scope for preferences belonging to the current Workspace. Do not substitute the Workspace name for this scope label. |
 
@@ -81,12 +81,13 @@ A **Workspace** is a folder containing cards, whiteboards, tags and attachments,
 
 | View | Contents | Usual location |
 | --- | --- | --- |
-| Whiteboard View | A canvas containing cards, Text, images, PDF attachments, whiteboard tiles, edges and mention links. | Main area |
+| Whiteboard View | A canvas containing cards, Text, images, PDF attachments, folder tiles, edges and mention links. | Main area |
+| Bookshelf View | A folder page with saved Table, Gallery, Kanban and Timeline views of its cards. | Main area |
 | Card View | A card’s formatted content and editor. | Main area |
 | Tag View | A tag’s properties and associated cards or saved views. | Main area |
 | File Preview | Inspection of a physical file or image. | Main area |
 | Graph View | A graph of relationships between documents. | Main area or a sidebar |
-| Whiteboard explorer | Logical whiteboards and optionally their owned cards; ordinary folders and assets stay out. | Either sidebar |
+| Workspace explorer | One entry per folder with a Whiteboard or Bookshelf layout and optionally its owned cards. Plain folders and assets stay out. | Either sidebar |
 | File explorer | Physical files and folders, including assets and app internals. | Either sidebar |
 | Starred & Recent | Bookmarks followed by recently opened documents. | Either sidebar |
 | Tags | The Workspace’s tag pages. | Either sidebar |
@@ -95,7 +96,7 @@ A **Workspace** is a folder containing cards, whiteboards, tags and attachments,
 | History | Workspace checkpoints and restore actions. | Either sidebar |
 | Style | Appearance controls for the current document or whiteboard selection. | Either sidebar |
 
-Whiteboard View displays a board; Whiteboard explorer navigates boards. Card View displays a card; File explorer navigates physical files. Editing a card directly on a whiteboard remains inside Whiteboard View. A plugin can supply Views and actions; Plugin describes the extension, while View describes its visible interface.
+Whiteboard and Bookshelf are two layouts of the same folder. Workspace explorer navigates these folders. Card View displays a card; File explorer navigates physical files. Editing a card directly on a whiteboard remains inside Whiteboard View. A plugin can supply Views and actions; Plugin describes the extension, while View describes its visible interface.
 
 ## Internal identifiers and legacy wording
 

@@ -2,13 +2,13 @@ import {marked} from 'marked';
 import {viewText} from './text/views';
 import {parseDocument,LineCounter} from 'yaml';
 import type {TagInfo,TagField} from './shared';
-import {resolveTag,propertyType,multipleChoices,validTagDate,tagPropertyTargets} from './tags';
+import {fieldOptions,resolveTag,propertyType,multipleChoices,validTagDate,tagPropertyTargets} from './tags';
 
 export type FieldRef=string|string[];
 export type Rule={field:FieldRef;op:string;value?:unknown}|{all:Rule[]}|{any:Rule[]}|{not:Rule};
 export interface BlockView {id:string;name:string;type:'table'|'list'|'kanban'|'gallery'|'timeline';appearance?:'grid'|'compact';dateBy?:FieldRef;scale?:'day'|'week'|'month';filter?:Rule;fields?:FieldRef[];groupBy?:FieldRef;sort?:'manual'|{field:FieldRef;direction:'asc'|'desc';part?:'start'|'end'};order?:Record<string,string[]>}
 export const tableAppearance=(view:BlockView)=>view.type==='list'?'compact':view.appearance??'grid';
-export interface ViewBlock {version:1;name?:string;query:{from:'cards';where?:Rule};views:BlockView[]}
+export interface ViewBlock {version:1;includeSubfolders?:boolean;name?:string;query:{from:'cards';where?:Rule};views:BlockView[]}
 export interface QueryPreferences {mergeProperties:boolean;caseSensitive:boolean}
 export const DEFAULT_QUERY_PREFERENCES:QueryPreferences={mergeProperties:true,caseSensitive:false};
 export interface QueryField {keys:string[];name:string;type:TagField['type']|'tags';tags:string[];definition?:TagField}
@@ -27,7 +27,7 @@ export function queryFields(tags:TagInfo[],scope:string[],prefs:QueryPreferences
     const type=propertyType(f.type),identity=prefs.mergeProperties?(prefs.caseSensitive?f.key:f.key.toLowerCase())+'\0'+type+'\0'+multipleChoices(f):f.propertyKey;
     const previous=grouped.get(identity);
     if(previous){if(!previous.keys.includes(f.propertyKey))previous.keys.push(f.propertyKey);if(!previous.tags.includes(name))previous.tags.push(name);
-      if(previous.definition)previous.definition={...previous.definition,options:[...new Set([...(previous.definition.options??[]),...(f.options??[])])],...(type==='status'?{statusGroups:Object.fromEntries(['todo','inProgress','done'].map(group=>[group,[...new Set([...(previous.definition?.statusGroups?.[group as 'todo']??[]),...(f.statusGroups?.[group as 'todo']??[])])]])) as TagField['statusGroups']}: {})};
+      if(previous.definition)previous.definition={...previous.definition,options:[...new Set([...fieldOptions(previous.definition),...fieldOptions(f)])],...(type==='status'?{statusGroups:Object.fromEntries(['todo','inProgress','done'].map(group=>[group,[...new Set([...(previous.definition?.statusGroups?.[group as 'todo']??[]),...(f.statusGroups?.[group as 'todo']??[])])]])) as TagField['statusGroups']}: {})};
     }else grouped.set(identity,{keys:[f.propertyKey],name:f.key,type,tags:[name],definition:f});
   }
   return [...FILE_FIELDS,...grouped.values()];
@@ -77,7 +77,7 @@ export function parseViewBlock(source:string):ViewBlock {
   const lineCounter=new LineCounter(),doc=parseDocument(source,{lineCounter,uniqueKeys:true});
   if(doc.errors.length)throw new Error(doc.errors[0].message);
   const data:unknown=doc.toJS({maxAliasCount:50});
-  if(!record(data))throw new Error(viewText.errors.mapping);keys(data,['version','name','query','views']);if(data.name!==undefined&&(typeof data.name!=='string'||!data.name.trim()||data.name.length>100))throw new Error(viewText.errors.invalidName);
+  if(!record(data))throw new Error(viewText.errors.mapping);keys(data,['version','name','query','views','includeSubfolders']);if(data.includeSubfolders!==undefined&&typeof data.includeSubfolders!=='boolean')throw new Error(viewText.errors.invalidCondition);if(data.name!==undefined&&(typeof data.name!=='string'||!data.name.trim()||data.name.length>100))throw new Error(viewText.errors.invalidName);
   if(data.version!==1)throw new Error(viewText.errors.version);
   if(!record(data.query)||data.query.from!=='cards')throw new Error(viewText.errors.from);keys(data.query,['from','where']);
   if(data.query.where!==undefined)validateRule(data.query.where);
@@ -86,7 +86,7 @@ export function parseViewBlock(source:string):ViewBlock {
   const ids=new Set<string>();for(const view of data.views){if(!record(view)||typeof view.id!=='string'||!view.id||ids.has(view.id))throw new Error(viewText.errors.uniqueId);ids.add(view.id);}
   return data as unknown as ViewBlock;
 }
-export function writeViewBlock(source:string,next:ViewBlock){const doc=parseDocument(source),previous=doc.toJS()??{};for(const key of ['version','name','query','views'] as const)if(JSON.stringify(previous[key])!==JSON.stringify(next[key])){if(next[key]===undefined)doc.delete(key);else doc.set(key,next[key]);}return doc.toString({lineWidth:0});}
+export function writeViewBlock(source:string,next:ViewBlock){const doc=parseDocument(source),previous=doc.toJS()??{};for(const key of ['version','name','query','views','includeSubfolders'] as const)if(JSON.stringify(previous[key])!==JSON.stringify(next[key])){if(next[key]===undefined)doc.delete(key);else doc.set(key,next[key]);}return doc.toString({lineWidth:0});}
 export function newViewBlock(tag?:string):ViewBlock {return {version:1,query:{from:'cards',where:{all:tag?[{field:'tags',op:'contains',value:tag}]:[]}},views:[{id:'table',name:viewText.table,type:'table',fields:['file.title']}]};}
 export function viewFence(tag?:string){return '\n\n```view-block\n'+writeViewBlock('',newViewBlock(tag))+'```\n';}
 

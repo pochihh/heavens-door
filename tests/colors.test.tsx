@@ -56,20 +56,31 @@ test('card fill is portable, revision-checked and undoable with tile fills while
   assert.throws(()=>validatePreferences({...w.snapshot().preferences,palette:[{id:'x',name:'Bad',color:'red'}]}),/Invalid workspace palette/);
 });
 
-test('Style View provides preview buttons and an editable workspace palette with explicit save',async()=>{
-  const dom=new JSDOM('<div id="root"></div>');Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
+test('Style View provides preview buttons and an editable workspace palette that autosaves',async()=>{
+  const dom=new JSDOM('<div id="root"></div>');Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,Node:dom.window.Node,innerHeight:700,innerWidth:980,IS_REACT_ACT_ENVIRONMENT:true});
+  dom.window.HTMLElement.prototype.showPopover=function(){this.setAttribute('data-open','true');};
   const board:Board={path:'b.whiteboard',folder:'',name:'B',revision:'r',cards:[],edges:[]};
   let savedPalette:PaletteColor[]|undefined;
-  const session={board:async()=>undefined,fillCards:async()=>undefined} as Pick<Session,'board'|'fillCards'>;
+  const session={pendingBoard:(b:Board)=>b,board:async()=>undefined,fillCards:async()=>undefined} as Pick<Session,'board'|'fillCards'|'pendingBoard'>;
   const root=createRoot(document.getElementById('root')!);
   const click=async(label:string)=>act(async()=>{const button=[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===label||b.textContent===label);assert.ok(button,label);button.click();});
   try{
     await act(async()=>root.render(<StyleView board={board} session={session} onPalette={async p=>{savedPalette=p;}}/>));
     assert.equal(document.querySelector('select'),null);assert.equal(document.querySelector('[aria-label="4 px"]'),null,'board decoration belongs to the theme');
-    await click('Edit palette');await click('Move color later');await click('Remove this palette color');
-    assert.equal(savedPalette,undefined,'editing the palette remains a draft until saved');
-    await click('Save');assert.equal(savedPalette![0].id,'rose');assert.equal(savedPalette!.length,DEFAULT_PALETTE.length-1);
-    await click('Edit palette');await click('Add color');await click('Reset palette');await click('Save');
-    assert.deepEqual(savedPalette,DEFAULT_PALETTE);
+    await click('Edit palette');
+    assert.ok(document.querySelector('body>.palette-popover[role=dialog] .palette-row .swatch input[type=color]'));
+    assert.equal(document.querySelector('.style-view .palette-editor'),null);
+    const grip=document.querySelector<HTMLButtonElement>('[aria-label="Reorder color Rose"]')!;
+    await act(async()=>{grip.focus();grip.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'ArrowDown',altKey:true,bubbles:true}));});
+    assert.equal(document.activeElement,grip);
+    assert.equal(document.querySelector('.palette-row:nth-child(2)>.tool'),grip);
+    await click('Remove this palette color');
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+    assert.equal(savedPalette![0].id,'rose');assert.equal(savedPalette!.length,DEFAULT_PALETTE.length-1);
+    await click('Close dialog');
+    assert.equal(document.querySelector('.palette-popover'),null);
+    assert.equal(document.activeElement,document.querySelector('.palette-edit'));
+    await click('Edit palette');await click('Add color');await click('Reset palette');await click('Close dialog');
+    assert.deepEqual(savedPalette,DEFAULT_PALETTE,'closing flushes valid edits before the autosave timer fires');
   }finally{await act(async()=>root.unmount());dom.window.close();}
 });

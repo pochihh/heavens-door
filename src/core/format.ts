@@ -70,7 +70,12 @@ export function validateBoard(board: Board) {
   for (const p of board.cards) {
     validateStroke(p);if(!validColor(p.fillColor))throw new Error(ui.errors.invalidBoardStyle);
     if (!p.id || (!p.cardId && !p.folder && !p.object) || ids.has(p.id) || ![p.x,p.y,p.width,p.height].every(Number.isFinite) || p.width < 120 || p.height < 80) throw new Error(ui.errors.invalidBoardPlacement);
-    if(p.object){const object=p.object;if(!['text','image'].includes(object.type)||p.folder||p.cardId)throw new Error('Invalid whiteboard object.');if(object.type==='text'&&(typeof object.text!=='string'||object.text.length>100000||!['none','rectangle','rounded','ellipse','diamond'].includes(object.shape)||object.fontSize!==undefined&&!isFontSize(object.fontSize)||!validColor(object.textColor))||object.type==='image'&&(typeof object.html!=='string'||object.html.length>1024*1024||(object.html.match(/data-better-edit-image=/g)??[]).length!==1||(object.html.match(/<img\b/gi)??[]).length!==(/data-better-edit-image=["']placeholder["']/.test(object.html)?0:1)||object.html.includes('data-better-edit-image-row')))throw new Error('Invalid whiteboard object content.');}
+    if(p.object){
+      const object=p.object;
+      if(!['text','image','frame'].includes(object.type)||p.folder||p.cardId)throw new Error('Invalid whiteboard object.');
+      if((object.type==='frame'||object.type==='text')&&object.fontSize!==undefined&&!isFontSize(object.fontSize))throw new Error(ui.errors.invalidBoardStyle);
+      if(object.type==='frame'&&(typeof object.title!=='string'||object.title.length>200||/[\n\r]/.test(object.title))||object.type==='text'&&(typeof object.text!=='string'||object.text.length>100000||!['none','rectangle','rounded','ellipse','diamond'].includes(object.shape)||!validColor(object.textColor))||object.type==='image'&&(typeof object.html!=='string'||object.html.length>1024*1024||(object.html.match(/data-better-edit-image=/g)??[]).length!==1||(object.html.match(/<img\b/gi)??[]).length!==(/data-better-edit-image=["']placeholder["']/.test(object.html)?0:1)||object.html.includes('data-better-edit-image-row')))throw new Error('Invalid whiteboard object content.');
+    }
     if (p.folder !== undefined && (typeof p.folder !== 'string' || !p.folder || p.folder.startsWith('/') || p.folder.split(/[\\/]/).some(part => !part || part.startsWith('.')))) throw new Error(ui.errors.invalidWhiteboardReference);
     if(p.collapsed!==undefined&&typeof p.collapsed!=='boolean')throw new Error(ui.errors.invalidCollapsedState);
     if(p.autoHeight!==undefined&&typeof p.autoHeight!=='boolean')throw new Error(ui.errors.invalidAutoHeightMode);
@@ -89,7 +94,7 @@ export function validateBoard(board: Board) {
 }
 export function writeBoard(board: Board) {
   validateBoard(board);
-  const members = board.cards.map(c => c.object?`- [${c.object.type==='image'?'Image':'Text'}](object:${c.id}) ^${c.id}`:c.folder ? `- [Whiteboard](board:${encodeURIComponent(c.folder)}) ^${c.id}` : `- [Card](card:${c.cardId}) ^${c.id}`).join('\n');
+  const members = board.cards.map(c => c.object?`- [${c.object.type==='frame'?'Frame':c.object.type==='image'?'Image':'Text'}](object:${c.id}) ^${c.id}`:c.folder ? `- [Whiteboard](board:${encodeURIComponent(c.folder)}) ^${c.id}` : `- [Card](card:${c.cardId}) ^${c.id}`).join('\n');
   const layout = { version: 1, cards: board.cards.map(p => ({id:p.id,...(p.object?{object:p.object}:{}),x:p.x,y:p.y,width:p.width,height:p.height,...(p.collapsed!==undefined?{collapsed:p.collapsed}:{}),...(p.autoHeight!==undefined?{autoHeight:p.autoHeight}:{}),...(p.pdf?{pdf:p.pdf}:{}),fillColor:p.fillColor,strokeColor:p.strokeColor,strokeWidth:p.strokeWidth,strokeStyle:p.strokeStyle})), edges: board.edges, showMentions:board.showMentions, mentionStyle:board.mentionStyle, canvasColor:board.canvasColor, gridColor:board.gridColor, ...(board.inbox?{inbox:board.inbox}:{}) };
   return `---\nwhiteboard: true\nwhiteboard_version: 1\n---\n# ${board.name}\n\n## Cards\n${members}\n\n%% whiteboard-layout\n${JSON.stringify(layout, null, 2)}\n%%\n`;
 }

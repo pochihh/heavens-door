@@ -1,3 +1,4 @@
+import {insertTransferredBlocks} from '../block-insertion';
 import {withExtractedTitle} from '../card-title';
 import {boardDropPosition} from '../board-drop';
 import {defaultBoardSize} from '../board-arrangement';
@@ -16,9 +17,10 @@ import {moveCardLinks,rewriteHtmlLinks} from '../card-links';
 import {cardFill} from '../colors';
 import type {GraphNode,GraphLink,WorkspaceGraph} from '../graph';
 import {isSystemGuide} from '../system-guides';
-import {referenceHref,referencePath,referenceResolver} from '../document-links';
+import {folderDocumentPath,referenceHref,referencePath,referenceResolver} from '../document-links';
 import {compileView} from './view-query';
-import {viewPropertyTargets,viewDisplayFields,parseViewBlock,writeViewBlock,replaceViewSource,viewBlockRanges,orderedCardIds,moveCardId,fieldKeys,validateView,viewCreationChoices,resolveField} from '../view-block';
+import type {Bookshelf,FolderLayout} from '../shared';
+import {newViewBlock,viewPropertyTargets,viewDisplayFields,parseViewBlock,writeViewBlock,replaceViewSource,viewBlockRanges,orderedCardIds,moveCardId,fieldKeys,validateView,viewCreationChoices,resolveField} from '../view-block';
 import {viewText} from '../text/views';
 import {readTag,editTag,editCardTag,editTagProperty,reorderTagProperties,reorderCardTags,remapTagReferences} from './tags';
 import {validTag,tagsFrom,validateFields,validateTagValue,resolveTag,validReferencePath} from '../tags';
@@ -58,6 +60,8 @@ export class Workspace {
   private preferences = defaultPreferences();
   private lastEdgeStyle:EdgeStyle|undefined;
   private viewOrderTails=new Map<string,Map<string,string[]>>();
+  private bookshelves=new Map<string,Bookshelf>();
+  private layouts=new Map<string,FolderLayout>();
   private boards = new Map<string, Board>();
   private issues = new Map<string, string>();
   private unreadableCards=new Map<string,CardInfo>();
@@ -83,6 +87,7 @@ export class Workspace {
       CREATE INDEX IF NOT EXISTS backlinks ON links(target);
       CREATE INDEX IF NOT EXISTS outgoing_links ON links(source);
       CREATE TABLE IF NOT EXISTS ui_cache(key TEXT PRIMARY KEY,value TEXT);`);
+    for(const row of this.db.prepare("SELECT key,value FROM ui_cache WHERE key LIKE 'layout:%'").all())if(row.value==='bookshelf'||row.value==='whiteboard')this.layouts.set(String(row.key).slice(7),row.value);
     this.history = new History(root,this.db);
     for(const row of this.db.prepare('SELECT path,name,title,body,frontmatter FROM cards').all()){const card=row as unknown as import('../shared').Card;this.search.update({...card,metadata:searchProperties(JSON.parse(String(row.frontmatter)))});}
     try {
@@ -180,7 +185,7 @@ export class Workspace {
       if ((before === null ? null : revision(before)) !== change.expected) throw new Error(ui.errors.externalEdit(change.path));
       if (change.content !== null) {
         if(isTrash(change.path)&&change.path.endsWith('.json')&&(dirname(change.path)===systemPath('trash',this.preferences)||dirname(change.path)==='.heavens-door/trash'||changes.some(c=>c.path===change.path.slice(0,-5)+'.md'))){const meta=JSON.parse(change.content);if(!meta||!validNotePath(meta.path)||!meta.path.endsWith('.md')||!Number.isFinite(Date.parse(meta.deleted)))throw new Error(ui.errors.invalidEdit);await this.path(meta.path);}
-        else if(change.path.endsWith('.tag'))readTag(change.path,change.content);else if (change.path.endsWith('.md')) readCard(change.path,change.content); else if(change.path.endsWith('.whiteboard'))readBoard(change.path,change.content);
+        else if(change.path.endsWith('.bookshelf'))parseViewBlock(change.content);else if(change.path.endsWith('.tag'))readTag(change.path,change.content);else if (change.path.endsWith('.md')) readCard(change.path,change.content); else if(change.path.endsWith('.whiteboard'))readBoard(change.path,change.content);
       }
       journal.push({ path: change.path, before, after: change.content });
     }
@@ -204,8 +209,8 @@ export class Workspace {
   async scan() {
     const settingsIssues:string[]=[];this.preferences=await readPreferences(this.root,message=>settingsIssues.push(message));
     const unseen=new Set((this.db.prepare('SELECT path FROM cards').all() as {path:string}[]).map(row => row.path));
-    for(const path of [...this.tags.keys(),...this.boards.keys()])this.search.remove(path);
-    this.boards.clear(); this.issues.clear();this.unreadableCards.clear();if(settingsIssues.length)this.issues.set('.heavens-door/settings.json',settingsIssues.join('\n')); this.folders=new Set(['']); this.tags.clear();
+    for(const path of [...this.tags.keys(),...this.boards.keys(),...this.bookshelves.keys()])this.search.remove(path);
+    this.bookshelves.clear();this.boards.clear(); this.issues.clear();this.unreadableCards.clear();if(settingsIssues.length)this.issues.set('.heavens-door/settings.json',settingsIssues.join('\n')); this.folders=new Set(['']); this.tags.clear();
     const walk = async (folder: string) => {
       let entries:import('node:fs').Dirent[];
       try{entries=await fs.readdir(join(this.root,folder),{withFileTypes:true});}catch(error){if(!folder)throw error;this.issues.set(folder,String(error));return;}
@@ -214,7 +219,7 @@ export class Workspace {
         const path = join(folder,entry.name);
         if(entry.isDirectory()&&/^[a-f0-9-]{36}\.trash$/.test(entry.name)&&await this.raw(join(folder,entry.name.slice(0,-6)+'.json'))!==null)continue;
         if (entry.isDirectory()) { this.folders.add(path); await walk(path); }
-        else if (entry.isFile() && ['.md','.whiteboard','.tag'].includes(extname(path))) { unseen.delete(path); await this.refresh(path); }
+        else if (entry.isFile() && ['.md','.whiteboard','.bookshelf','.tag'].includes(extname(path))) { unseen.delete(path); await this.refresh(path); }
       }
     };
     // One index transaction avoids a disk sync for each of ten thousand notes.
@@ -227,7 +232,7 @@ export class Workspace {
     } catch(error) { this.db.exec('ROLLBACK'); throw error; }
     finally { this.scanning=false; }
     const mother=basename(this.root)+'.whiteboard';
-    if(!this.renamePending&&await this.raw(mother)===null)await this.write([{path:mother,content:writeBoard(emptyBoard(mother)),expected:null}]);
+    if(!this.renamePending&&!this.bookshelves.has(this.shelfPath(''))&&await this.raw(mother)===null)await this.write([{path:mother,content:writeBoard(emptyBoard(mother)),expected:null}]);
     await this.reconcile();
     return this.snapshot();
   }
@@ -240,15 +245,21 @@ export class Workspace {
   async refresh(path: string,reconcile=true) {
     if(path.startsWith(systemPath('trash',this.preferences)+'/')&&path.split('/').some(part=>/^[a-f0-9-]{36}\.trash$/.test(part)))return;
     if(isTrashNote(path)&&(dirname(path)===systemPath('trash',this.preferences)||await this.raw(path.slice(0,-3)+'.json')!==null)){this.removeIndex(path);return;}
-    if (!['.md','.whiteboard','.tag'].includes(extname(path))) return;
+    if (!['.md','.whiteboard','.bookshelf','.tag'].includes(extname(path))) return;
     this.issues.delete(path);this.unreadableCards.delete(path);
     const previous=this.db.prepare('SELECT path,id,name,title,revision,legacy FROM cards WHERE path=?').get(path) as unknown as CardInfo|undefined;let source:string|null=null;
-    this.boards.delete(path); this.tags.delete(path);if(!path.endsWith('.md'))this.search.remove(path);
+    this.boards.delete(path);this.bookshelves.delete(path); this.tags.delete(path);if(!path.endsWith('.md'))this.search.remove(path);
     try {
       const raw = source = await this.raw(path);
       if (raw === null) { this.removeIndex(path); return; }
       let folder=dirname(path);
       while (folder !== '.') { this.folders.add(folder); folder=dirname(folder); }
+      if(path.endsWith('.bookshelf')){
+        this.bookshelves.set(path,{path,source:raw,revision:revision(raw)});
+        parseViewBlock(raw);
+        const name=basename(path,'.bookshelf');
+        this.search.update({path,name,title:name,body:''});return;
+      }
       if (path.endsWith('.tag')) {
         const tag=readTag(path,raw);this.tags.set(path,tag);this.search.update({path,name:tag.tag,title:tag.tag,body:''});
         return;
@@ -288,6 +299,11 @@ export class Workspace {
   private allBoards() {
     const failed=[...this.issues.keys()].filter(path=>path.endsWith('.whiteboard')&&!this.boards.has(path)).map(path=>emptyBoard(path));
     const boards=[...this.boards.values(),...failed].filter(b=>this.boardPath(b.folder)===b.path&&!systemFolder(b.folder,this.preferences));
+    const existing=new Set(boards.map(b=>b.path));
+    for(const path of this.bookshelves.keys()){
+      const folder=dirname(path)==='.'?'':dirname(path);
+      if(path===this.shelfPath(folder)&&!existing.has(this.boardPath(folder))&&!systemFolder(folder,this.preferences))boards.push(emptyBoard(this.boardPath(folder)));
+    }
     if(!boards.some(b=>!b.folder))boards.unshift(emptyBoard(basename(this.root)+'.whiteboard'));
     const boardFolders=new Set(boards.map(b=>b.folder)),childrenByFolder=new Map<string,string[]>(),size=defaultBoardSize(this.preferences.arrangement);
     for(const folder of boardFolders){
@@ -304,10 +320,42 @@ export class Workspace {
         cards.push({id:'folder-'+Buffer.from(folder).toString('hex'),folder,cardId:'',x:60+(i%4)*(size.width+40),y:60+Math.floor(i/4)*(size.height+60),...size});
       }
       const ids=new Set(cards.map(p=>p.id));
-      return {...board,name:board.folder ? basename(board.folder) : this.preferences.workspaceName??basename(this.root),cards,edges:board.edges.filter(e=>ids.has(e.from)&&ids.has(e.to))};
+      const bookshelf=this.bookshelves.get(this.shelfPath(board.folder));
+      const layout:FolderLayout=board.revision?this.layouts.get(board.folder)??'whiteboard':'bookshelf';
+      return {...board,...(bookshelf?{bookshelf,layout}:{}),name:board.folder ? basename(board.folder) : this.preferences.workspaceName??basename(this.root),cards,edges:board.edges.filter(e=>ids.has(e.from)&&ids.has(e.to))};
     });
   }
   private boardPath(folder:string) {return join(folder,(folder?basename(folder):basename(this.root))+'.whiteboard');}
+  private shelfPath(folder:string){return this.boardPath(folder).replace(/\.whiteboard$/,'.bookshelf');}
+  private moveLayoutPreferences(from:string,to:string){
+    for(const [folder,layout] of [...this.layouts]){
+      const next=remapPath(folder,from,to);if(next===folder)continue;
+      this.layouts.delete(folder);this.layouts.set(next,layout);
+      this.db.prepare('UPDATE OR REPLACE ui_cache SET key=? WHERE key=?').run('layout:'+next,'layout:'+folder);
+    }
+  }
+  private initialLayout(folder:string,layout:FolderLayout):Write {
+    if(layout==='whiteboard'){
+      const path=this.boardPath(folder);
+      return {path,content:writeBoard(emptyBoard(path)),expected:null};
+    }
+    const block=newViewBlock(),type=this.preferences.bookshelfView??'table';
+    block.views[0]={...block.views[0],type,id:type,name:viewText[type]};
+    if(this.preferences.includeSubfolders)block.includeSubfolders=true;
+    return {path:this.shelfPath(folder),content:writeViewBlock('',block),expected:null};
+  }
+  async openLayout(folder:string,layout:FolderLayout):Promise<Mutation>{
+    this.assertReady();
+    if(!['bookshelf','whiteboard'].includes(layout)||!this.allBoards().some(b=>b.folder===folder))throw new Error(ui.folders.changed);
+    const path=layout==='bookshelf'?this.shelfPath(folder):this.boardPath(folder);
+    const present=layout==='bookshelf'?this.bookshelves.has(path):this.boards.has(path);
+    const edits=present?[]:(await this.write([this.initialLayout(folder,layout)])).edits;
+    if(this.layouts.get(folder)!==layout){
+      this.db.prepare('INSERT OR REPLACE INTO ui_cache(key,value) VALUES(?,?)').run('layout:'+folder,layout);
+      this.layouts.set(folder,layout);
+    }
+    return {snapshot:this.snapshot(),edits};
+  }
   private automaticPlacements(changes:Write[],folders?:Set<string>):Write[] {
     const result=changes.map(change=>({...change}));
     const affected=folders??new Set(changes.length?changes.map(c=>dirname(c.path)==='.'?'':dirname(c.path)):[...this.boards.values()].map(b=>b.folder));
@@ -379,12 +427,13 @@ export class Workspace {
     this.preferences=await writePreferences(this.root,this.preferences,patch);
     return compact?{preferences:this.preferences}:this.snapshot();
   }
-  async createFolder(parent: string, name?: string, position?:{x:number;y:number}) {
+  async createFolder(parent: string, name?: string, position?:{x:number;y:number},layout:FolderLayout=this.preferences.folderLayout??'whiteboard') {
+    if(!['bookshelf','whiteboard'].includes(layout))throw new Error(ui.errors.invalidRequestValue);
     if(position!==undefined&&(!position||!Number.isFinite(position.x)||!Number.isFinite(position.y)))throw new Error(ui.errors.invalidWhiteboardPosition);
     const container=position?this.allBoards().find(b=>b.folder===parent):undefined;
-    if(position&&!container)throw new Error(ui.errors.parentWhiteboardMissing);
+    if(position&&!container?.revision)throw new Error(ui.errors.parentWhiteboardMissing);
     const automatic=name===undefined;
-    name??=this.preferences.whiteboardName??DEFAULT_WHITEBOARD_NAME;
+    name??=layout==='bookshelf'?ui.folders.untitled:this.preferences.whiteboardName??DEFAULT_WHITEBOARD_NAME;
     if (!name || name.startsWith('.') || /[<>:"/\\|?*]/.test(name) || /[. ]$/.test(name) || [...name].some(c => c.charCodeAt(0)<32) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(name)) throw new Error(ui.errors.invalidFolderName);
     const directory=parent?await this.path(parent):this.root,names=new Set((await fs.readdir(directory)).map(n=>n.toLocaleLowerCase())),stem=name;
     let suffix=1,path:string;
@@ -395,8 +444,7 @@ export class Workspace {
       try{await fs.mkdir(await this.path(path));break;}catch(error){if(!automatic||(error as NodeJS.ErrnoException).code!=='EEXIST')throw error;names.add(name.toLocaleLowerCase());}
     }
     this.folders.add(path);
-    const board=emptyBoard(join(path,name+'.whiteboard'));
-    const changes:Write[]=[{path:board.path,content:writeBoard(board),expected:null}];
+    const changes:Write[]=[this.initialLayout(path,layout)];
     if(container&&position){
       container.cards.push({id:randomUUID(),cardId:'',folder:path,x:position.x,y:position.y,...defaultBoardSize(this.preferences.arrangement)});
       changes.push({path:container.path,content:writeBoard(container),expected:container.revision||null});
@@ -415,7 +463,7 @@ export class Workspace {
     if((await fs.readdir(directory)).some(n=>n.toLocaleLowerCase()===name.toLocaleLowerCase()))throw new Error(ui.errors.invalidFilename);
     const path=join(folder,name);
     if(type==='folder'){await fs.mkdir(await this.path(path));this.folders.add(path);return {snapshot:this.snapshot(),edits:[],path};}
-    const content=name.endsWith('.md')?newNote():name.endsWith('.whiteboard')?writeBoard(emptyBoard(path)):name.endsWith('.tag')?`---\ntag: ${JSON.stringify(basename(name,'.tag'))}\nfields: []\ninherits: []\n---\n`:'';
+    const content=name.endsWith('.md')?newNote():name.endsWith('.whiteboard')?writeBoard(emptyBoard(path)):name.endsWith('.bookshelf')?writeViewBlock('',newViewBlock()):name.endsWith('.tag')?`---\ntag: ${JSON.stringify(basename(name,'.tag'))}\nfields: []\ninherits: []\n---\n`:'';
     return {...await this.write([{path,content,expected:null}]),path};
   }
   tagCards(tag:string,text='',offset=0):TagResult[] {
@@ -426,7 +474,12 @@ export class Workspace {
     if(!row)throw new Error(ui.errors.fileMissing);
     return {revision:String(row.revision),properties:JSON.parse(String(row.frontmatter))};
   }
-  async createTag(tag:string) {return this.write([await this.newTagChange(tag)]);}
+  async createTag(tag:string,fields:TagField[]=[]) {
+    validateFields(fields);
+    const change=await this.newTagChange(tag);
+    if(fields.length)change.content=editTag(change.content,fields,[]);
+    return this.write([change]);
+  }
   private async newTagChange(tag:string) {
     if(!validTag(tag))throw new Error(ui.tags.invalidTag);
     tag.split('/').forEach(validateStem);
@@ -572,13 +625,20 @@ export class Workspace {
     return this.snapshot();
   }
 
+  private shelfScope(path:string,block=0,search?:string){
+    const folder=dirname(path)==='.'?'':dirname(path);
+    if(block!==0||this.shelfPath(folder)!==path||!this.bookshelves.has(path)||search!==undefined&&typeof search!=='string')throw new Error(viewText.errors.viewChanged);
+    return {folder,search};
+  }
   async createViewCard(owner:import('../shared').ViewCardMove['owner'],id:string,choice:number,column?:string,date?:TagValue){
-    if(!owner||typeof owner.path!=='string'||typeof id!=='string'||!['.md','.tag'].includes(extname(owner.path))||typeof owner.expected!=='string'||!Number.isInteger(owner.block)||owner.block< -1||typeof owner.source!=='string'||!Number.isInteger(choice)||choice<0||column!==undefined&&typeof column!=='string')throw new Error(ui.errors.invalidQuery);
+    if(!owner||typeof owner.path!=='string'||typeof id!=='string'||!['.md','.tag','.bookshelf'].includes(extname(owner.path))||typeof owner.expected!=='string'||!Number.isInteger(owner.block)||owner.block< -1||typeof owner.source!=='string'||!Number.isInteger(choice)||choice<0||column!==undefined&&typeof column!=='string')throw new Error(ui.errors.invalidQuery);
     const current=await this.read(owner.path);
     if(revision(current)!==owner.expected)throw new Error(ui.errors.externalEdit(owner.path));
-    if(owner.block===-1){if(!owner.path.endsWith('.tag')||viewBlockRanges(splitNote(current).body).length)throw new Error(viewText.errors.viewChanged);}
+    const scope=owner.path.endsWith('.bookshelf')?this.shelfScope(owner.path,owner.block):undefined;
+    if(scope){if(owner.source!==current)throw new Error(viewText.errors.viewChanged);}
+    else if(owner.block===-1){if(!owner.path.endsWith('.tag')||viewBlockRanges(splitNote(current).body).length)throw new Error(viewText.errors.viewChanged);}
     else replaceViewSource(splitNote(current).body,owner.block,owner.source,owner.source);
-    const tags=[...this.tags.values()],plan=compileView(owner.source,id,tags),block=parseViewBlock(owner.source),rules=viewCreationChoices(block,plan.view)[choice];
+    const tags=[...this.tags.values()],plan=compileView(owner.source,id,tags,scope),block=parseViewBlock(owner.source),rules=viewCreationChoices(block,plan.view)[choice];
     if(!rules)throw new Error(viewText.errors.invalidCondition);
     let folder:string|undefined,exactFolder:string|undefined,title='',stem=this.preferences.stem;
     const attached=new Set<string>(),values=new Map<string,TagValue>();
@@ -600,6 +660,10 @@ export class Workspace {
     for(const key of [...values.keys(),...(contextKey?[fieldKeys(contextKey)[0]]:[])]){
       const field=resolveField(key,tags);if(!field.definition)throw new Error(viewText.errors.chooseProperty);
       if(![...attached].some(tag=>resolveTag(tags,tag).fields.some(f=>f.propertyKey===key)))attached.add(key.slice(0,-field.definition.key.length-1));
+    }
+    if(scope){
+      if(folder!==undefined&&folder!==scope.folder&&(!block.includeSubfolders||scope.folder&&!folder.startsWith(scope.folder+'/')))throw new Error(viewText.errors.invalidCondition);
+      folder??=scope.folder;
     }
     const path=await this.newCardPath(folder??this.preferences.cardFolder??DEFAULT_CARD_FOLDER,stem);
     let raw=newNote();for(const tag of attached)raw=editCardTag(raw,path,tags,tag,true);
@@ -671,7 +735,7 @@ export class Workspace {
     validateStem(stem);
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(ui.errors.invalidPosition);
     const path=await this.newCardPath(folder,stem),raw=newNote(),card=readCard(path,raw);
-    if(!place)return this.write([{path,content:raw,expected:null}]);
+    if(!place||this.bookshelves.has(this.shelfPath(folder))&&!this.boards.has(this.boardPath(folder)))return this.write([{path,content:raw,expected:null}]);
     const boardPath=this.boardPath(folder);
     const board=structuredClone(this.boards.get(boardPath)??emptyBoard(boardPath));
     board.cards.push({id:randomUUID(),cardId:card.id,x,y,width:340,height:280});
@@ -702,7 +766,7 @@ export class Workspace {
   private async linkEdits(moves:{from:string;to:string}[]){
     if(!moves.length)return [];
     const remap=(path:string)=>{const move=moves.find(m=>path===m.from||path.startsWith(m.from+'/'));return move?remapFilePath(path,move.from,move.to):path;};
-    const edits:{path:string;before:string;after:string}[]=[],targets:import('../shared').ReferenceTarget[]=[...this.db.prepare('SELECT id,path,name FROM cards').all().map(c=>({kind:'card' as const,key:'card:'+c.id,path:String(c.path),name:String(c.name)})),...this.allBoards().map(b=>({kind:'board' as const,key:'board:'+b.folder,path:b.path,name:b.name}))];
+    const edits:{path:string;before:string;after:string}[]=[],targets:import('../shared').ReferenceTarget[]=[...this.db.prepare('SELECT id,path,name FROM cards').all().map(c=>({kind:'card' as const,key:'card:'+c.id,path:String(c.path),name:String(c.name)})),...this.allBoards().map(b=>({kind:'board' as const,key:'board:'+b.folder,path:folderDocumentPath(b),name:b.name}))];
     const resolveReference=referenceResolver(targets);
     // ponytail: rename scans note links; add a path-link index if large-workspace renames become slow.
     for(const row of this.db.prepare('SELECT path,revision FROM cards').all()){
@@ -773,7 +837,18 @@ export class Workspace {
   async fileOperation(operation:import('../shared').FileOperation):Promise<import('../shared').FileMutation>{
     this.assertReady();
     if(operation.position&&(!Number.isFinite(operation.position.x)||!Number.isFinite(operation.position.y)))throw new Error(ui.errors.invalidWorkspacePath);
-    if(operation.action==='move'&&operation.path===this.boardPath(''))throw new Error(ui.errors.rootRename);
+    if(operation.action==='trash'&&/\.(whiteboard|bookshelf)$/.test(operation.path)){
+      const folder=dirname(operation.path)==='.'?'':dirname(operation.path);
+      const whiteboard=this.boardPath(folder),shelf=this.shelfPath(folder);
+      if(operation.path===whiteboard||operation.path===shelf){
+        const sibling=operation.path===whiteboard?shelf:whiteboard;
+        const remaining=await this.raw(sibling);
+        if(remaining===null)throw new Error(ui.folders.changed);
+        if(sibling===whiteboard)readBoard(sibling,remaining);else parseViewBlock(remaining);
+        if(this.history.available)await this.history.checkpoint(ui.folders.remove(operation.path===whiteboard?ui.folders.whiteboard:ui.folders.bookshelf));
+      }
+    }
+    if(operation.action==='move'&&(operation.path===this.boardPath('')||operation.path===this.shelfPath('')))throw new Error(ui.errors.rootRename);
     if(operation.action==='move'){
       const from=operation.path,to=operation.destination;if(!to)throw new Error(ui.errors.invalidWorkspacePath);
       const source=await editablePath(this.root,from),target=await editablePath(this.root,to,true);if(source===target||target.startsWith(source+sep))throw new Error(ui.errors.invalidWorkspacePath);await vacant(this.root,to);
@@ -795,7 +870,7 @@ export class Workspace {
       try{
         for(const edit of edits){if(await this.read(edit.path)!==edit.before)throw new Error(ui.errors.concurrentEdit(edit.path));await this.atomic(edit.path,edit.after);}
         const result=await operateFile(this.root,systemPath('trash',this.preferences),{...operation,expected:undefined});
-        this.preferences=await writePreferences(this.root,preferences,nextPreferences);await fs.unlink(file);this.renamePending=false;this.pathMoves.push({from,to});await this.scan();
+        this.preferences=await writePreferences(this.root,preferences,nextPreferences);await fs.unlink(file);this.renamePending=false;this.moveLayoutPreferences(from,to);this.pathMoves.push({from,to});await this.scan();
         return {...result,inverse:{...result.inverse,boards:restoredBoards},snapshot:this.snapshot(),edits:[]};
       }catch(e){await this.recoverFileMove().catch(()=>undefined);throw e;}
     }
@@ -807,20 +882,26 @@ export class Workspace {
     validateStem(name);
     if(!folder)throw new Error(ui.errors.rootRename);
     const from=join(folder),to=join(dirname(from),name),boardPath=this.boardPath(from),board=this.boards.get(boardPath);
-    if(!board||board.revision!==expected||revision(await this.read(boardPath))!==expected)throw new Error(ui.errors.renameChanged);
+    const shelf=this.bookshelves.get(this.shelfPath(from)),current=board??shelf;
+    if(!current||current.revision!==expected||revision(await this.read(current.path))!==expected)throw new Error(ui.errors.renameChanged);
     if(from===to)return {snapshot:this.snapshot(),edits:[]};
     if(Buffer.byteLength(name+'.whiteboard')>255)throw new Error(ui.errors.longWhiteboardName);
     const target=await this.path(to),source=await this.path(from);
     if((await fs.readdir(dirname(source))).some(n=>n.toLowerCase()===name.toLowerCase()))throw new Error(ui.errors.folderNameConflict);
     if((await fs.readdir(source)).some(n=>n.toLowerCase()===(name+'.whiteboard').toLowerCase()))throw new Error(ui.errors.metadataNameConflict);
-    const known=new Set([...this.boards.keys(),...(this.db.prepare('SELECT path FROM cards').all() as {path:string}[]).map(c=>c.path)]);
+    const known=new Set([...this.boards.keys(),...this.bookshelves.keys(),...(this.db.prepare('SELECT path FROM cards').all() as {path:string}[]).map(c=>c.path)]);
     const checkIndexed=async(folder:string):Promise<void>=>{for(const entry of await fs.readdir(await this.path(folder),{withFileTypes:true})){
       if(entry.name.startsWith('.')||entry.name==='node_modules'||entry.isSymbolicLink())continue;
       const path=join(folder,entry.name);
       if(entry.isDirectory())await checkIndexed(path);
-      else if(/\.(md|whiteboard)$/.test(entry.name)&&!known.has(path))throw new Error(ui.errors.renameIndexing(path));
+      else if(/\.(md|whiteboard|bookshelf)$/.test(entry.name)&&!known.has(path))throw new Error(ui.errors.renameIndexing(path));
     }};
     await checkIndexed(from);
+    if(shelf){
+      if(this.issues.has(shelf.path)||this.issues.has(boardPath))throw new Error(ui.errors.renameChanged);
+      await this.fileOperation({action:'move',path:from,destination:to});
+      return {snapshot:this.snapshot(),edits:[],move:{from,to}};
+    }
     const edits=await this.pathEdits(from,to,boardPath,name);
     const preferences=await readPreferences(this.root),nextPreferences=remapPreferences(preferences,from,to);
     const journalFile=join(this.cache,'board-rename.json'),handle=await fs.open(journalFile,'wx');
@@ -837,7 +918,7 @@ export class Workspace {
       this.preferences=await writePreferences(this.root,preferences,nextPreferences);
       await fs.unlink(journalFile);this.renamePending=false;
     }catch(e){await this.recoverBoardRename().catch(()=>undefined);throw e;}
-    this.pathMoves.push({from,to});
+    this.moveLayoutPreferences(from,to);this.pathMoves.push({from,to});
     await this.scan();
     return {snapshot:this.snapshot(),edits:[],move:{from,to}};
   }
@@ -845,7 +926,7 @@ export class Workspace {
     this.assertReady();
     if(!Array.isArray(ids)||!ids.length||ids.length>10000||ids.some(id=>typeof id!=='string')||new Set(ids).size!==ids.length||![x,y].every(Number.isFinite)||source===destination)throw new Error(ui.errors.invalidTransaction);
     const origin=this.allBoards().find(b=>b.folder===source),target=this.allBoards().find(b=>b.folder===destination);
-    if(!origin||!target)throw new Error(ui.errors.whiteboardMissing);
+    if(!origin?.revision||!target?.revision)throw new Error(ui.errors.whiteboardMissing);
     if(origin.revision!==expected||target.revision!==destinationExpected)throw new Error(ui.errors.externalEdit(origin.path));
     const selected=new Set(ids),items=origin.cards.filter(p=>selected.has(p.id));
     if(items.length!==ids.length||items.some(p=>p.folder&&(destination===p.folder||destination.startsWith(p.folder+'/'))))throw new Error(ui.errors.invalidWorkspacePath);
@@ -1076,6 +1157,7 @@ export class Workspace {
   }
   async saveBoard(board: Board, expected: string) {
     const before=this.boards.get(board.path);
+    if(!board.path.endsWith('.whiteboard')||!before&&this.bookshelves.has(this.shelfPath(board.folder)))throw new Error(ui.folders.changed);
     const result=await this.write([{path:board.path,content:writeBoard(board),expected:expected || null}]);
     this.rememberEdgeStyle(board,before);result.snapshot.lastEdgeStyle=this.lastEdgeStyle;
     return result;
@@ -1083,7 +1165,7 @@ export class Workspace {
   workspaceGraph():WorkspaceGraph {
     const snapshot=this.snapshot(),prefs=snapshot.preferences,hidden=(path:string)=>isSystemGuide(path,prefs)||['templates','trash'].some(id=>{const folder=systemPath(id as 'templates'|'trash',prefs);return path===folder||path.startsWith(folder+'/');});
     const boardColors=new Map(snapshot.boards.flatMap(b=>b.cards.filter(p=>p.folder).map(p=>[p.folder,p.fillColor] as const)));
-    const nodes:GraphNode[]=snapshot.boards.filter(b=>b.folder).map(b=>({kind:'board',key:'board:'+b.folder,path:b.path,name:b.name,color:boardColors.get(b.folder)}));
+    const nodes:GraphNode[]=snapshot.boards.filter(b=>b.folder).map(b=>({kind:'board',key:'board:'+b.folder,path:folderDocumentPath(b),name:b.name,color:boardColors.get(b.folder)}));
     const boards=new Map(snapshot.boards.map(b=>[b.folder,b])),placed=new Map<string,import('../shared').Placement>();
     for(const b of snapshot.boards)for(const p of b.cards)if(!p.folder&&!placed.has(p.cardId))placed.set(p.cardId,p);
     for(const card of snapshot.cards)if(!hidden(card.path)){const folder=dirname(card.path)==='.'?'':dirname(card.path),owner=boards.get(folder),placement=owner?.cards.find(p=>!p.folder&&p.cardId===card.id)??placed.get(card.id);nodes.push({kind:'card',key:'card:'+card.id,path:card.path,name:card.title||card.name,color:cardFill(card,placement)});}
@@ -1094,7 +1176,7 @@ export class Workspace {
     }
     // Ownership is file based even if an externally edited board has no placement yet.
     for(const node of nodes)if(node.kind==='card'&&!node.parent&&!systemFolder(dirname(node.path),prefs)){let folder=dirname(node.path);while(folder&&folder!=='.'){if(boards.has(folder)){node.parent='board:'+folder;add(node.parent,node.key,'membership');break;}folder=dirname(folder);}}
-    const targets:import('../shared').ReferenceTarget[]=[...snapshot.cards.map(c=>({kind:'card' as const,key:'card:'+c.id,path:c.path,name:c.name})),...snapshot.boards.map(b=>({kind:'board' as const,key:'board:'+b.folder,path:b.path,name:b.name}))],resolve=referenceResolver(targets);
+    const targets:import('../shared').ReferenceTarget[]=[...snapshot.cards.map(c=>({kind:'card' as const,key:'card:'+c.id,path:c.path,name:c.name})),...snapshot.boards.map(b=>({kind:'board' as const,key:'board:'+b.folder,path:folderDocumentPath(b),name:b.name}))],resolve=referenceResolver(targets);
     for(const row of this.db.prepare('SELECT DISTINCT source,target FROM links').all()){const source=paths.get(String(row.source));if(!source)continue;const target=String(row.target),href=target.startsWith('file:')?referenceHref(source.path,target.slice(5)):target.startsWith('wiki:')?target:'card:'+target,matches=resolve(source.path,href);if(matches.length===1)add(source.key,matches[0].key,'mention');}
     return {nodes,links};
   }
@@ -1128,12 +1210,48 @@ export class Workspace {
   }
   queryReferences(text:string,cardsOnly=false,exclude:string[]=[]):import('../shared').ReferenceTarget[] {
     if(typeof text!=='string'||text.length>2048||typeof cardsOnly!=='boolean'||!Array.isArray(exclude)||exclude.length>20000||exclude.some(path=>typeof path!=='string'||path.length>4096))throw new Error(ui.errors.invalidQuery);
-    const omitted=new Set(exclude),boards=new Map((cardsOnly?[]:this.allBoards()).filter(b=>!omitted.has(b.path)).map(b=>[b.path,b]));
+    const omitted=new Set(exclude),boards=new Map((cardsOnly?[]:this.allBoards()).filter(b=>!omitted.has(b.path)&&!omitted.has(b.bookshelf?.path??'')).map(b=>[folderDocumentPath(b),b]));
     const cardAt=this.db.prepare('SELECT id,path,name,title FROM cards WHERE path=?');
     const paths=text.trim()?this.search.search(text).filter(hit=>!omitted.has(hit.path)&&(hit.path.endsWith('.md')||boards.has(hit.path))).slice(0,30).map(hit=>hit.path):[
       ...this.db.prepare('SELECT path FROM cards ORDER BY name').all().map(row=>String(row.path)),...boards.keys()
     ].filter(path=>!omitted.has(path)).sort((a,b)=>a.localeCompare(b)).slice(0,30);
     return paths.flatMap<import('../shared').ReferenceTarget>(path=>{const b=boards.get(path);if(b)return [{kind:'board' as const,key:'board:'+b.folder,path,name:b.name}];const c=cardAt.get(path);return c?[{kind:'card' as const,key:'card:'+c.id,path,name:String(c.title||c.name)}]:[];});
+  }
+  async transferBlocks(value:import('../shared').BlockTransfer,expected:string,targetExpected:string){
+    const {from,to,copy,placement,fragment,x,y,insertion}=value??{};
+    if(typeof from!=='string'||typeof to!=='string'||from===to||typeof copy!=='boolean'||typeof expected!=='string'||typeof targetExpected!=='string')throw new Error(ui.errors.invalidQuery);
+    const changes:Write[]=[];
+    let content:string;
+    if(fragment){
+      if(!from.endsWith('.md')||[fragment.before,fragment.body,fragment.content].some(s=>typeof s!=='string'||s.length>1024*1024)||!fragment.content.trim())throw new Error(ui.errors.invalidQuery);
+      const raw=await this.read(from),card=readCard(from,raw);
+      if(card.source||card.revision!==expected||card.body!==fragment.before||splitAnnotations(card.body).footer!==splitAnnotations(fragment.body).footer)throw new Error(ui.errors.draftConflict(from));
+      content=fragment.content;
+      if(!copy)changes.push({path:from,expected,content:editCard(raw,card,fragment.body)});
+    }else{
+      const board=this.boards.get(from),item=board?.cards.find(p=>p.id===placement);
+      if(!board||board.revision!==expected||item?.object?.type!=='image'||!to.endsWith('.md'))throw new Error(ui.errors.whiteboardChanged(from));
+      content=item.object.html;
+      if(!copy){
+        if(board.edges.some(e=>e.from===placement||e.to===placement))throw new Error('This image has connections. Hold Option or Alt to copy it, or disconnect it before moving.');
+        changes.push({path:from,expected,content:writeBoard({...board,cards:board.cards.filter(p=>p.id!==placement)})});
+      }
+    }
+    const moved=moveCardLinks(content,from,to,p=>p);
+    if(to.endsWith('.md')){
+      const raw=await this.read(to),card=readCard(to,raw);
+      if(card.source||card.revision!==targetExpected||insertion!==undefined&&insertion?.revision!==targetExpected)throw new Error(ui.errors.draftConflict(to));
+      const {content:body,footer}=splitAnnotations(card.body);
+      const separator=!body||body.endsWith('\n\n')?'':body.endsWith('\n')?'\n':'\n\n';
+      const next=insertion?insertTransferredBlocks(body,moved,insertion,to):body+separator+moved;
+      changes.push({path:to,expected:targetExpected,content:editCard(raw,card,next+footer)});
+    }else{
+      const board=this.boards.get(to),width=fragment?.imageWidth;
+      if(!board||board.revision!==targetExpected)throw new Error(ui.errors.whiteboardChanged(to));
+      if(!width||width<1||![width,x,y].every(Number.isFinite))throw new Error(ui.errors.invalidQuery);
+      changes.push({path:to,expected:targetExpected,content:writeBoard({...board,cards:[...board.cards,{id:randomUUID(),cardId:'',x:x!,y:y!,width:Math.max(120,width),height:280,autoHeight:false,object:{type:'image',html:moved}}]})});
+    }
+    return this.write(changes);
   }
   async extractCardBlocks(path:string,expected:string,value:import('../shared').ExtractedBlocks,folder:string,boardExpected:string,x:number,y:number){
     if(typeof path!=='string'||!path.endsWith('.md')||typeof expected!=='string'||!value||typeof value.id!=='string'||!/^[-\w]{1,128}$/.test(value.id)||typeof value.title!=='string'||!value.title.trim()||value.title.length>80||[value.before,value.body,value.content].some(text=>typeof text!=='string'||text.length>1024*1024)||!value.content.trim()||!value.body.includes('](card:'+value.id+')')||typeof folder!=='string'||typeof boardExpected!=='string'||![x,y].every(Number.isFinite))throw new Error(ui.errors.invalidQuery);
@@ -1181,8 +1299,8 @@ export class Workspace {
   searchWorkspace(text:string):WorkspaceSearchResult[] {
     return [...this.queryCards({text,limit:100}),...this.queryTags(text,[],100)].sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path)).slice(0,100);
   }
-  private kanbanColumns(source:string,id:string){
-    const tags=[...this.tags.values()],plan=compileView(source,id,tags),view=plan.view;
+  private kanbanColumns(source:string,id:string,plan:ReturnType<typeof compileView>){
+    const tags=[...this.tags.values()],view=plan.view;
     const fields=viewDisplayFields(view.groupBy?[view.groupBy]:[],tags,this.preferences.query),group=fields.length===1?fields[0]:undefined;
     if(view.type!=='kanban'||!group?.definition||!['status','select'].includes(group.type))throw new Error(ui.errors.invalidQuery);
     // Read IDs and indexed metadata only; bodies and previews never enter the ordering pass.
@@ -1195,7 +1313,7 @@ export class Workspace {
       const values=[...new Set(keys.map(key=>props[key]).filter(v=>typeof v==='string'&&v))];if(!values.length)values.push('');
       for(const value of values){if(!columns.has(value))columns.set(value,[]);columns.get(value)!.push(String(row.id));}
     }
-    const block=parseViewBlock(source),cacheKey=JSON.stringify([block.query,view.id,view.filter,view.groupBy,view.sort,this.preferences.query]);
+    const block=parseViewBlock(source),cacheKey=JSON.stringify([plan.where,plan.whereArgs,block.query,view.id,view.filter,view.groupBy,view.sort,this.preferences.query]);
     const previous=this.viewOrderTails.get(cacheKey),manual=typeof view.sort!=='object',tails=new Map<string,string[]>();
     for(const [value,ids] of columns){const tail=orderedCardIds([],ids,previous?.get(value));tails.set(value,tail);if(manual)columns.set(value,orderedCardIds(view.order&&Object.hasOwn(view.order,value)?view.order[value]:[],tail));}
     this.viewOrderTails.delete(cacheKey);this.viewOrderTails.set(cacheKey,tails);
@@ -1206,18 +1324,18 @@ export class Workspace {
     // Reconcile all indexed IDs so dragging a loaded row also preserves later query pages.
     const ids=this.db.prepare('SELECT c.id FROM cards c WHERE '+plan.where+' ORDER BY '+plan.order).all(...plan.args).map(row=>String(row.id));
     if(plan.view.sort!=='manual')return ids;
-    const key=JSON.stringify([parseViewBlock(source).query,id,plan.view.filter,plan.view.type]);
+    const key=JSON.stringify([plan.where,plan.whereArgs,parseViewBlock(source).query,id,plan.view.filter,plan.view.type]);
     const tail=orderedCardIds([],ids,this.viewOrderTails.get(key)?.get('rows'));
     this.viewOrderTails.delete(key);this.viewOrderTails.set(key,new Map([['rows',tail]]));
     if(this.viewOrderTails.size>20)this.viewOrderTails.delete(this.viewOrderTails.keys().next().value!);
     return orderedCardIds(plan.view.order?.rows??[],tail);
   }
-  viewCards(source:string,view:string,offset=0):import('../shared').ViewResults {
+  viewCards(source:string,view:string,offset=0,bookshelf?:string,search?:string):import('../shared').ViewResults {
     if(typeof source!=='string'||typeof view!=='string'||!Number.isInteger(offset)||offset<0||offset>100000)throw new Error(ui.errors.invalidQuery);
-    const plan=compileView(source,view,[...this.tags.values()]);
+    const plan=compileView(source,view,[...this.tags.values()],bookshelf!==undefined?this.shelfScope(bookshelf,0,search):undefined);
     let rows:Record<string,unknown>[],total:number,columns:import('../shared').ViewResults['columns'],nextOffset:number|undefined;
     if(plan.view.type==='kanban'&&plan.view.groupBy){
-      const result=this.kanbanColumns(source,view);total=result.total;
+      const result=this.kanbanColumns(source,view,plan);total=result.total;
       columns=[...result.columns].map(([value,ids])=>({value,ids:ids.slice(offset,offset+100),total:ids.length}));
       const ids=[...new Set(columns.flatMap(c=>c.ids))];
       rows=this.db.prepare('SELECT c.path,c.id,c.name,c.title,c.titleMarkdown,c.revision,c.legacy,c.frontmatter FROM cards c JOIN json_each(?) ids ON c.id=ids.value').all(JSON.stringify(ids));
@@ -1240,16 +1358,19 @@ export class Workspace {
       return {card:{...card,legacy:!!card.legacy,...(properties['card-color']!==undefined?{fillColor:properties['card-color']}: {})} as unknown as CardInfo,properties,...(preview?{previewImage:preview.image,snippet:preview.text.slice(0,200)}:{})};})};
   }
   async moveViewCard(move:import('../shared').ViewCardMove){
-    if(!move||typeof move!=='object'||!move.owner||!move.card||typeof move.owner.path!=='string'||!['.md','.tag'].includes(extname(move.owner.path))||typeof move.card.path!=='string'||!move.card.path.endsWith('.md')||typeof move.owner.expected!=='string'||typeof move.card.expected!=='string'||typeof move.owner.source!=='string'||typeof move.view!=='string'||!Number.isInteger(move.owner.block)||move.owner.block< -1||[move.from,move.to].some(v=>typeof v!=='string'||v.length>2048)||[move.before,move.after].some(v=>v!==undefined&&(typeof v!=='string'||!v||v.length>256)))throw new Error(ui.errors.invalidQuery);
+    if(!move||typeof move!=='object'||!move.owner||!move.card||typeof move.owner.path!=='string'||!['.md','.tag','.bookshelf'].includes(extname(move.owner.path))||typeof move.card.path!=='string'||!move.card.path.endsWith('.md')||typeof move.owner.expected!=='string'||typeof move.card.expected!=='string'||typeof move.owner.source!=='string'||typeof move.view!=='string'||!Number.isInteger(move.owner.block)||move.owner.block< -1||[move.from,move.to].some(v=>typeof v!=='string'||v.length>2048)||[move.before,move.after].some(v=>v!==undefined&&(typeof v!=='string'||!v||v.length>256)))throw new Error(ui.errors.invalidQuery);
     const raw=await this.read(move.owner.path),cardRaw=move.owner.path===move.card.path?raw:await this.read(move.card.path);
     if(revision(raw)!==move.owner.expected)throw new Error(ui.errors.externalEdit(move.owner.path));
     if(revision(cardRaw)!==move.card.expected)throw new Error(ui.errors.externalEdit(move.card.path));
     const card=readCard(move.card.path,cardRaw),block=parseViewBlock(move.owner.source),view=block.views.find(v=>v.id===move.view);
     if(!view)throw new Error(ui.errors.invalidQuery);
+    const scope=move.owner.path.endsWith('.bookshelf')?this.shelfScope(move.owner.path,move.owner.block):undefined;
+    if(scope&&raw!==move.owner.source)throw new Error(viewText.errors.viewChanged);
+    const plan=compileView(move.owner.source,move.view,[...this.tags.values()],scope);
     let content=cardRaw;
     if(['table','list','timeline'].includes(view.type)){
       if(move.from!=='rows'||move.to!=='rows'||(view.type==='timeline'?!view.dateBy:move.date!==undefined))throw new Error(ui.errors.invalidQuery);
-      const plan=compileView(move.owner.source,move.view,[...this.tags.values()]),ids=this.viewRowIds(move.owner.source,move.view,plan);
+      const ids=this.viewRowIds(move.owner.source,move.view,plan);
       if(!ids.includes(card.id)||[move.before,move.after].some(id=>id!==undefined&&(id===card.id||!ids.includes(id))))throw new Error(viewText.errors.viewChanged);
       if(move.date!==undefined)content=this.viewPropertyContent(cardRaw,card.path,view.dateBy!,move.date);
       // Keep hidden IDs for returning results; freeze the current sort before switching to manual.
@@ -1257,7 +1378,7 @@ export class Workspace {
       view.order={...view.order,rows:moveCardId(saved,ids,card.id,move.before,move.after)};
     }else{
       if(move.date!==undefined)throw new Error(ui.errors.invalidQuery);
-      const data=this.kanbanColumns(move.owner.source,move.view);
+      const data=this.kanbanColumns(move.owner.source,move.view,plan);
       if(!data.columns.get(move.from)?.includes(card.id))throw new Error(viewText.errors.viewChanged);
       const target=data.columns.get(move.to)??[];
       if([move.before,move.after].some(id=>id!==undefined&&(id===card.id||!target.includes(id))))throw new Error(viewText.errors.viewChanged);
@@ -1273,9 +1394,10 @@ export class Workspace {
     validateView(view,[...this.tags.values()]);const next=writeViewBlock(move.owner.source,block);parseViewBlock(next);
     const ownerContent=move.owner.path===card.path?content:raw,{header,body}=splitNote(ownerContent);
     let nextBody:string;
-    if(move.owner.block===-1){if(!move.owner.path.endsWith('.tag')||viewBlockRanges(body).length)throw new Error(viewText.errors.viewChanged);nextBody=body+'\n\n```view-block\n'+next+'```\n';}
+    if(scope)nextBody=next;
+    else if(move.owner.block===-1){if(!move.owner.path.endsWith('.tag')||viewBlockRanges(body).length)throw new Error(viewText.errors.viewChanged);nextBody=body+'\n\n```view-block\n'+next+'```\n';}
     else nextBody=replaceViewSource(body,move.owner.block,move.owner.source,next);
-    const changes:Write[]=[{path:move.owner.path,expected:move.owner.expected,content:header+nextBody}];
+    const changes:Write[]=[{path:move.owner.path,expected:move.owner.expected,content:scope?nextBody:header+nextBody}];
     if(content!==cardRaw&&move.owner.path!==card.path)changes.push({path:card.path,expected:move.card.expected,content});
     return this.write(changes);
   }

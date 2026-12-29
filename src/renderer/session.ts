@@ -1,3 +1,4 @@
+import {flushSettings} from './autosave';
 import {ViewResultCache} from './view-result-cache';
 import {applyBoardStyle,copyBoardStyle,type CopiedBoardStyle} from '../board-style';
 import {splitCardSource} from '../card-source';
@@ -5,7 +6,7 @@ import {remapFilePath} from '../path-remap';
 import {moveCardLinks} from '../card-links';
 import {replaceViewSource,viewBlockRanges} from '../view-block';
 import { ui } from '../text/ui';
-import type { Board, Bridge, Card, Checkpoint, Mutation, Preferences, Snapshot, Deletion, TagField, TagValue } from '../shared';
+import type { Board, Bridge, Card, Checkpoint, Mutation, Preferences, Snapshot, Deletion, TagField, TagInfo, TagValue } from '../shared';
 import { UndoHistory } from './history';
 
 function layout(board: Board) {
@@ -44,6 +45,8 @@ export class Session {
     return this.bridge.onClosing(action => {
       // Commit focused controls before their saves join the close/refresh queue.
       if(typeof document!=='undefined'&&document.activeElement instanceof HTMLElement)document.activeElement.blur();
+      if(typeof window!=='undefined')window.dispatchEvent(new window.Event('door:close-editors'));
+      flushSettings();
       void this.run(async () => { await this.flush(); this.bridge.finishClosing(action); })
         .catch(() => this.bridge.cancelClosing(action));
     });
@@ -99,6 +102,7 @@ export class Session {
     return next;
   }
   async open(demo: boolean,registeredRoot?:string) {
+    flushSettings();
     return this.run(async () => {
       await this.flush();
       this.update({status:ui.status.openingWorkspace,error:''});
@@ -162,6 +166,7 @@ export class Session {
     }
   }
   select(path: string | null) {
+    flushSettings();
     const id=this.state.snapshot?.cards.find(c=>c.path===path)?.id;
     return this.run(async () => {
       if(id)path=this.state.snapshot?.cards.find(c=>c.id===id)?.path??path;
@@ -238,6 +243,22 @@ export class Session {
     const result=await this.bridge.request<Mutation>({kind:'convertTopic',path:board.path,expected:board.revision,placement});this.accept(result,placement.length===1?'Convert text to card':'Convert text to cards');
     return result.snapshot.cards.filter(c=>result.edits.some(e=>e.before===null&&e.path===c.path));
   });}
+  transferBlocks(value:import('../shared').BlockTransfer){return this.run(async()=>{
+    await this.flush(undefined,false);
+    const snapshot=this.state.snapshot;
+    const revision=(path:string)=>snapshot?.cards.find(c=>c.path===path)?.revision??snapshot?.boards.find(b=>b.path===path)?.revision;
+    const expected=revision(value.from),targetExpected=revision(value.to);
+    if(!expected||!targetExpected)throw new Error(ui.errors.whiteboardMissing);
+    const result=await this.bridge.request<Mutation>({kind:'transferBlocks',value,expected,targetExpected});
+    this.accept(result,value.copy?'Copy blocks':'Move blocks');
+    const path=this.state.draft?.card.path;
+    if(path&&result.edits.some(e=>e.path===path)){
+      const card=await this.bridge.request<Card>({kind:'card',path}),draft=this.state.draft;
+      if(draft?.card.path!==path)return;
+      if(draft.dirty)throw new Error(ui.errors.draftConflict(path));
+      this.update({draft:{card,body:card.body,dirty:false}});
+    }
+  });}
   extractCardBlocks(path:string,value:import('../shared').ExtractedBlocks,folder:string,x:number,y:number){return this.run(async()=>{
     const draft=this.state.draft;if(draft?.card.path===path&&draft.body!==value.before)throw new Error(ui.errors.draftConflict(path));
     await this.flush();
@@ -261,12 +282,16 @@ export class Session {
     const result=await this.bridge.request<Mutation>({kind:'createSlipboxCard',name,board:placement?{...placement,expected:board!.revision}:undefined});this.accept(result,ui.history.createCard);
     return result.snapshot.cards.find(c=>result.edits.some(e=>e.before===null&&e.path===c.path))!;
   });}
+  private viewOwner(path:string){
+    const snapshot=this.state.snapshot;
+    return snapshot?.cards.find(c=>c.path===path)??snapshot?.tags?.find(t=>t.path===path)??snapshot?.boards.find(b=>b.bookshelf?.path===path)?.bookshelf;
+  }
   createViewCard(owner:import('../shared').ViewCardMove['owner'],view:string,choice:number,column?:string,date?:import('../shared').TagValue){
     return this.run(async()=>{
-      const before=this.state.snapshot?.cards.find(c=>c.path===owner.path)??this.state.snapshot?.tags?.find(t=>t.path===owner.path);
+      const before=this.viewOwner(owner.path);
       if(before?.revision!==owner.expected)throw new Error(ui.errors.externalEdit(owner.path));
       await this.flush();
-      const current=this.state.snapshot?.cards.find(c=>c.path===owner.path)??this.state.snapshot?.tags?.find(t=>t.path===owner.path);
+      const current=this.viewOwner(owner.path);
       const result=await this.bridge.request<Mutation>({kind:'createViewCard',owner:{...owner,expected:current!.revision},view,choice,column,date});
       this.accept(result,ui.history.createCard);
       const created=result.edits.find(e=>e.before===null&&e.path.endsWith('.md'))!;
@@ -313,12 +338,16 @@ export class Session {
   relinkPdfSource(path:string){return this.run(async()=>{await this.flush();const info=this.state.snapshot?.cards.find(c=>c.path===path);if(!info)throw new Error('Card is missing.');const result=await this.bridge.relinkPdfSource(path,info.revision);if(!result)return;this.accept(result,'Relink PDF source');this.acceptCard(await this.bridge.request<Card>({kind:'card',path}));});}
   updateReading(path:string,value:import('../reading').ReadingProgress){return this.run(async()=>{await this.flush();const info=this.state.snapshot?.cards.find(c=>c.path===path);if(!info)throw new Error('Card is missing.');const result=await this.bridge.request<Mutation>({kind:'readingProgress',path,expected:info.revision,value});this.accept(result,'Reading progress');this.acceptCard(await this.bridge.request<Card>({kind:'card',path}));});}
   saveFeeds(source:string,expected:string|null){return this.run(async()=>{await this.flush();this.accept(await this.bridge.request<Mutation>({kind:'saveReadingFeeds',source,expected}),'Edit feeds');});}
-  createTag(tag:string) {
-    return this.run(async()=>{await this.flush();const result=await this.bridge.request<Mutation>({kind:'createTag',tag});this.accept(result,ui.tags.newTag);return result.snapshot.tags!.find(t=>t.tag===tag)!;});
+  createTag(tag:string,fields?:import('../shared').TagField[]) {
+    return this.run(async()=>{await this.flush();const result=await this.bridge.request<Mutation>({kind:'createTag',tag,fields});this.accept(result,ui.tags.newTag);return result.snapshot.tags!.find(t=>t.tag===tag)!;});
   }
   saveViewBlock(path:string,expected:string,index:number,source:string,next:string|null,duplicate=false){return this.run(async()=>{
-    if(this.state.snapshot?.cards.find(c=>c.path===path)?.revision!==expected)throw new Error(ui.errors.externalEdit(path));
+    if(this.viewOwner(path)?.revision!==expected)throw new Error(ui.errors.externalEdit(path));
     await this.flush();
+    if(path.endsWith('.bookshelf')&&next!==null){
+      this.accept(await this.bridge.request<Mutation>({kind:'write',changes:[{path,expected,content:next}]}),ui.views.options);
+      return;
+    }
     const draft=this.state.draft;
     if(draft?.card.path===path){this.edit(replaceViewSource(draft.body,index,source,next,duplicate));await this.flush(ui.views.options);return;}
     const card=await this.bridge.request<Card>({kind:'card',path});
@@ -328,7 +357,20 @@ export class Session {
   });}
   saveTagBody(path:string,expected:string,body:string){return this.run(async()=>{await this.flush();this.accept(await this.bridge.request<Mutation>({kind:'saveTagBody',path,expected,body}),ui.tags.save);});}
   saveTag(path:string,expected:string,fields:TagField[],inherits:string[],createParent?:string,propertiesCollapsed?:boolean) {
-    return this.run(async()=>{await this.flush();const result=await this.bridge.request<Mutation>({kind:'saveTag',path,expected,fields,inherits,createParent,propertiesCollapsed});this.accept(result,ui.tags.save);return result.snapshot.tags!.find(t=>t.path===path)!;});
+    return this.run(()=>this.writeTag(path,expected,fields,inherits,createParent,propertiesCollapsed));
+  }
+  private async writeTag(path:string,expected:string,fields:TagField[],inherits:string[],createParent?:string,propertiesCollapsed?:boolean){
+    await this.flush();
+    const result=await this.bridge.request<Mutation>({kind:'saveTag',path,expected,fields,inherits,createParent,propertiesCollapsed});
+    this.accept(result,ui.tags.save);
+    return result.snapshot.tags!.find(t=>t.path===path)!;
+  }
+  // Advance the revision only for writes accepted from this open editor.
+  tagFieldWriter(tag:TagInfo){
+    return (field:TagField)=>this.run(async()=>{
+      const fields=tag.fields.map(f=>f.key===field.key?field:f);
+      if(JSON.stringify(fields)!==JSON.stringify(tag.fields))tag=await this.writeTag(tag.path,tag.revision,fields,tag.inherits);
+    });
   }
   renameTagProperty(path:string,expected:string,key:string,name:string){return this.run(async()=>{await this.flush();this.accept(await this.bridge.request<Mutation>({kind:'renameTagProperty',path,expected,key,name}),ui.tags.renameProperty);});}
   setCardTag(path:string,expected:string,tag:string,add:boolean,create=false) {return this.tagEdit(path,expected,next=>({kind:'setCardTag',path,expected:next,tag,add,create}),add?ui.tags.add:ui.tags.remove);}
@@ -336,13 +378,13 @@ export class Session {
   reorderTagProperties(path:string,expected:string,tag:string,keys:string[]){return this.tagEdit(path,expected,next=>({kind:'reorderTagProperties',path,expected:next,tag,keys}),ui.tags.reorder);}
   addTagProperty(path:string,expected:string,tag:string,tagExpected:string,field:TagField,value:TagValue){return this.tagEdit(path,expected,next=>({kind:'addTagProperty',path,expected:next,tag,tagExpected,field,value}),ui.tags.addField);}
   moveViewCard(move:import('../shared').ViewCardMove){return this.run(async()=>{
-    const info=(path:string)=>this.state.snapshot?.cards.find(c=>c.path===path)??this.state.snapshot?.tags?.find(t=>t.path===path);
+    const info=(path:string)=>this.viewOwner(path);
     for(const item of [move.owner,move.card])if(info(item.path)?.revision!==item.expected)throw new Error(ui.errors.externalEdit(item.path));
     await this.flush();
     const result=await this.bridge.request<Mutation>({kind:'moveViewCard',move:{...move,owner:{...move.owner,expected:info(move.owner.path)!.revision},card:{...move.card,expected:info(move.card.path)!.revision}}});
     this.accept(result,ui.views.reorder);
     const draft=this.state.draft;
-    if(draft){const card=info(draft.card.path);if(card){let body=draft.body;
+    if(draft){const card=result.snapshot.cards.find(c=>c.path===draft.card.path);if(card){let body=draft.body;
       if(draft.card.path===move.owner.path){const after=result.edits.find(e=>e.path===move.owner.path)!.after!,next=viewBlockRanges(after)[move.owner.block].source;body=replaceViewSource(body,move.owner.block,move.owner.source,next);}
       this.update({draft:{...draft,body,card:{...draft.card,...card,body:draft.dirty?draft.card.body:body}}});
     }}
@@ -365,7 +407,7 @@ export class Session {
       await this.flush();
       const board=this.state.snapshot?.boards.find(b=>b.folder===folder);
       if(!board)throw new Error(ui.errors.whiteboardMissing);
-      const result=await this.bridge.request<Mutation>({kind:'renameBoard',folder,name,expected:board.revision});
+      const result=await this.bridge.request<Mutation>({kind:'renameBoard',folder,name,expected:board.revision||board.bookshelf?.revision||''});
       this.accept(result,ui.history.rename(folder));
       const info=result.snapshot.cards.find(c=>c.id===this.state.draft?.card.id);
       if(info){
@@ -389,7 +431,11 @@ export class Session {
       }
     });
   }
+  private pendingBoards=new Map<string,Board>();
+  // Style View can receive another click before the canvas finishes saving a gesture.
+  pendingBoard(base:Board){return this.pendingBoards.get(base.path)??base;}
   board(board: Board,label: string,base = this.state.snapshot?.boards.find(b => b.path === board.path)) {
+    this.pendingBoards.set(board.path,board);
     return this.run(async () => {
       await this.flush();
       const current=this.state.snapshot?.boards.find(b => b.path === board.path);
@@ -400,7 +446,7 @@ export class Session {
       }
       const result=await this.bridge.request<Mutation>({kind:'saveBoard',board,expected:current.revision});
       this.accept(result,label);
-    });
+    }).finally(()=>{if(this.pendingBoards.get(board.path)===board)this.pendingBoards.delete(board.path);});
   }
   copyStyle(base:Board,placements:string[],edges:string[]){return this.run(async()=>{
     await this.flush();const board=this.state.snapshot?.boards.find(b=>b.path===base.path);
@@ -460,7 +506,7 @@ export class Session {
       },async move=>{
         const board=this.state.snapshot?.boards.find(b=>b.folder===move.from);
         if(!board)throw new Error(ui.errors.renameWhiteboardMissing);
-        const result=await this.bridge.request<Mutation>({kind:'renameBoard',folder:move.from,name:move.to.split(/[\\/]/).at(-1)!,expected:board.revision});
+        const result=await this.bridge.request<Mutation>({kind:'renameBoard',folder:move.from,name:move.to.split(/[\\/]/).at(-1)!,expected:board.revision||board.bookshelf?.revision||''});
         this.update({snapshot:result.snapshot,status:redo?ui.status.redone:ui.status.undone,error:''});
       },async operation=>{const result=await this.bridge.request<import('../shared').FileMutation>({kind:'fileOperation',operation});this.update({snapshot:result.snapshot,status:redo?ui.status.redone:ui.status.undone,error:''});return result.inverse;},async operation=>{const result=await this.bridge.request<import('../shared').TransferMutation>({kind:'transfer',operation});this.update({snapshot:result.snapshot,status:redo?ui.status.redone:ui.status.undone,error:''});return result.inverse;});
       const info=this.state.snapshot?.cards.find(c=>c.id===this.state.draft?.card.id);

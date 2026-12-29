@@ -1,6 +1,6 @@
 import {cardKeyboard} from './editor-keyboard';
 import type {Keybindings} from '../keybindings';
-import {mathHtml,mathToken} from './math';
+import {mathHtml,mathToken,inlineEquation} from './math';
 import { ui } from '../text/ui';
 import { Extension, InputRule, textblockTypeInputRule, nodeInputRule, Node as TiptapNode, type Editor, type NodeViewRenderer, type JSONContent, type MarkdownRendererHelpers } from '@tiptap/core';
 import { Plugin, NodeSelection } from '@tiptap/pm/state';
@@ -21,7 +21,7 @@ const CardKit=StarterKit.extend({addExtensions(){return (this.parent?.()??[]).ma
     if(node&&!Array.isArray(node)&&node.content?.length&&node.content[0].type!=='paragraph')node.content.unshift({type:'paragraph'});
     return node;
   }});}
-  return extension.name==='link'?extension.extend({markdownTokenizer:{name:'wikiLink',level:'inline',start:(source:string)=>source.indexOf('[['),tokenize:wikiToken},renderMarkdown(node:JSONContent,helpers:MarkdownRendererHelpers){
+  return extension.name==='link'?extension.extend({inclusive:false,markdownTokenizer:{name:'wikiLink',level:'inline',start:(source:string)=>source.indexOf('[['),tokenize:wikiToken},renderMarkdown(node:JSONContent,helpers:MarkdownRendererHelpers){
     const href=String(node.attrs?.href??'');if(!href.startsWith('wiki:')){const text=helpers.renderChildren(node),title=node.attrs?.title;return title?`[${text}](${href} "${title}")`:`[${text}](${href})`;}
     const target=decodeURIComponent(href.slice(5)),text=helpers.renderChildren(node);return '[['+target+(text===target?'':'|'+text)+']]';
   }}):extension;
@@ -39,7 +39,13 @@ import { assetPath } from './markdown';
 const editorMarkdown=new MarkdownManager().instance;
 class CardTokenizer extends editorMarkdown.Tokenizer{
   list(source:string){
-    const token=super.list(source);
+    let token=super.list(source);
+    // Marked 17 rejects an empty bullet with trailing spaces; retain its original consumed length.
+    const empty=/^( {0,3}[-+*])([ \t]+)(?=\n|$)/.exec(source);
+    if(!token&&empty){
+      token=super.list(empty[1]+source.slice(empty[0].length));
+      if(token){token.raw=empty[0]+token.raw.slice(empty[1].length);token.items[0].raw=empty[0]+token.items[0].raw.slice(empty[1].length);}
+    }
     if(token)editorMarkdown.walkTokens([token],item=>{if(item.type==='list_item'&&/^[-+*][ \t]+\[[ xX]\]$/.test(item.raw.trim()))item.raw+=' ';});
     return token;
   }
@@ -76,8 +82,8 @@ export function extensions(path: string,codeView?:NodeViewRenderer,htmlView?:Nod
     ...(['mathInline','mathBlock'] as const).map(name=>TiptapNode.create({name,group:name==='mathBlock'?'block':'inline',inline:name==='mathInline',atom:true,
       addInputRules(){return name==='mathInline'?[nodeInputRule({find:/\$(?!\$)([^\n$]+)\$$/,type:this.type,getAttributes:match=>{const token=mathToken(match[0]);return token?{latex:token.text}:false;}})]:[new InputRule({find:/^\$\$ $/,handler:({state})=>{const {$from}=state.selection;if($from.parent.type.name!=='paragraph'||$from.parentOffset!==$from.parent.content.size||!$from.node(-1).canReplaceWith($from.index(-1),$from.indexAfter(-1),this.type))return null;const from=$from.before(),tr=state.tr;tr.replaceWith(from,$from.after(),[this.type.create(),state.schema.nodes.paragraph.create()]);tr.setSelection(NodeSelection.create(tr.doc,from));}})];},
       addAttributes(){return {latex:{default:''}};},parseHTML(){return [{tag:(name==='mathBlock'?'div':'span')+'[data-latex]',getAttrs:element=>({latex:(element as HTMLElement).dataset.latex})}];},renderHTML({node}){return [name==='mathBlock'?'div':'span',{'data-latex':node.attrs.latex}];},
-      markdownTokenName:name,markdownTokenizer:{name,level:name==='mathBlock'?'block':'inline',start:source=>source.indexOf(name==='mathBlock'?'$$':'$'),tokenize:source=>mathToken(source,name==='mathBlock')},
-      parseMarkdown:(token,helpers)=>helpers.createNode(name,{latex:token.text}),renderMarkdown:node=>name==='mathBlock'?'$$\n'+node.attrs?.latex+'\n$$':'$'+node.attrs?.latex+'$',
+      markdownTokenName:name,markdownTokenizer:{name,level:name==='mathBlock'?'block':'inline',start:source=>name==='mathBlock'?source.indexOf('$$'):source.search(/\$|\\\(/),tokenize:source=>mathToken(source,name==='mathBlock')},
+      parseMarkdown:(token,helpers)=>helpers.createNode(name,{latex:token.text}),renderMarkdown:node=>name==='mathBlock'?'$$\n'+node.attrs?.latex+'\n$$':inlineEquation(node.attrs?.latex??''),
       addNodeView(){if(mathView)return mathView;return ({node})=>{const dom=document.createElement(name==='mathBlock'?'div':'span');dom.className='editor-math';dom.innerHTML=mathHtml(node.attrs.latex,name==='mathBlock');return {dom};};},
     })),
     TiptapNode.create({name:'htmlBlock',group:'block',atom:true,addAttributes(){return {source:{default:''}};},parseHTML(){return [{tag:'div[data-html-source]',getAttrs:element=>({source:(element as HTMLElement).dataset.htmlSource})}];},renderHTML({node}){return ['div',{'data-html-source':node.attrs.source}];},

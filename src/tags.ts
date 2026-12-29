@@ -1,11 +1,12 @@
 import { TAG_FIELD_TYPES, LEGACY_TAG_FIELD_TYPES, STATUS_GROUPS, type TagInfo, type TagField, type TagValue, type ResolvedTagField } from './shared';
+import {isHexColor} from './colors';
 import {ui} from './text/ui';
 export const validTag=(value:unknown):value is string=>typeof value==='string'&&value.length>0&&value.length<=200&&value.split('/').every(p=>!!p&&!/[\s#<>:"\\|?*]/.test(p)&&!p.startsWith('.')&&!p.endsWith('.'));
 export function tagsFrom(value:unknown):string[]{return [...new Set((Array.isArray(value)?value:typeof value==='string'?[value]:[]).filter(validTag))];}
-export const fieldOptions=(field:TagField):string[]=>field.type==='status'?STATUS_GROUPS.flatMap(group=>field.statusGroups?.[group]??[]):field.options??[];
+export const fieldOptions=(field:TagField):string[]=>field.options??(field.type==='status'?STATUS_GROUPS.flatMap(group=>field.statusGroups?.[group]??[]):[]);
 export const propertyType=(type:TagField['type']):typeof TAG_FIELD_TYPES[number]=>type==='multi-select'?'select':['url','email','phone'].includes(type)?'text':type as typeof TAG_FIELD_TYPES[number];
 export const multipleChoices=(field:TagField)=>field.type==='multi-select'||field.type==='select'&&field.multiple===true;
-export const validReferencePath=(value:string)=>value.length<=2048&&!/[\\:]/.test(value)&&![...value].some(c=>c.charCodeAt(0)<32)&&value.split('/').every(part=>!!part&&part!=='.'&&part!=='..')&&/\.(md|whiteboard)$/.test(value);
+export const validReferencePath=(value:string)=>value.length<=2048&&!/[\\:]/.test(value)&&![...value].some(c=>c.charCodeAt(0)<32)&&value.split('/').every(part=>!!part&&part!=='.'&&part!=='..')&&/\.(md|whiteboard|bookshelf)$/.test(value);
 export function validTagDate(value:unknown):value is string {
   if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/.test(value))return false;
   const day=new Date(value.slice(0,10)+'T00:00:00Z');
@@ -42,7 +43,10 @@ export function validateFields(fields:unknown):asserts fields is TagField[] {
     if(field.type==='status'){
       const groups=field.statusGroups;
       if(!groups||typeof groups!=='object'||Array.isArray(groups)||Object.keys(groups).length!==3||STATUS_GROUPS.some(group=>!Array.isArray(groups[group])||groups[group].some((option:unknown)=>typeof option!=='string'||!option.trim()||option.length>200)))throw new Error(ui.tags.invalidFields);
-      const options=fieldOptions(field);if(!options.length||options.length>200||new Set(options).size!==options.length)throw new Error(ui.tags.invalidFields);
+      const options=STATUS_GROUPS.flatMap(group=>groups[group]);
+      if(!options.length||options.length>200||new Set(options).size!==options.length||field.options&&(options.length!==field.options.length||options.some(name=>!field.options.includes(name))))throw new Error(ui.tags.invalidFields);
+      const colors=field.statusColors;
+      if(colors!==undefined&&(!colors||typeof colors!=='object'||Array.isArray(colors)||Object.entries(colors).some(([key,color])=>!options.includes(key)||!isHexColor(color))))throw new Error(ui.tags.invalidFields);
     }
     keys.add(field.key);if(field.default!==undefined)validateTagValue(field,field.default);
   }

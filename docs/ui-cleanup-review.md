@@ -7,7 +7,7 @@ Document Tabs update (Test.44): the actions dropdown now contains Search tabs an
 ## Functional fixes delivered
 
 - Inactive view blocks no longer retain code-block chrome. Active/inactive split views have matching geometry. The horizontally scrollable results now reach a 16px inset from the page’s scrollable edges, refined from the earlier fixed 16px extension.
-- Whiteboard explorer rows keep More and omit the creation plus button. File explorer behavior is unchanged.
+- Workspace explorer rows keep More and omit the creation plus button. File explorer behavior is unchanged.
 - Collapsed cards and PDFs retain width resize handles; stored expanded height and auto-height are preserved.
 - Whiteboard Document tools are Star and More. Creation actions moved into More. Child boards have Delete whiteboard; Home is protected. Card page/popup More includes Delete card, saves the latest draft first and uses the existing recoverable confirmation.
 - Regular card More no longer includes Text-only child/sibling actions.
@@ -51,7 +51,7 @@ The following is the proposed ordered content. Separators divide the groups show
 | Heaven’s Door (macOS) | About Heaven’s Door; Check for updates…; **Settings…** / Hide Heaven’s Door; Hide Others; Show All / Quit Heaven’s Door |
 | File | **New → Card, Whiteboard, From template…**; Add attachment… / Open workspace…; Manage workspaces… / New window; New window for this workspace / **Save checkpoint** / Close document; Close window |
 | Edit | **Undo; Redo** / Cut; Copy; Paste; Select all / Copy styles; Apply styles |
-| View | Show/Hide Left sidebar; Show/Hide Right sidebar / **Views → Whiteboard explorer, File explorer, Starred & Recent, Tags, Search, Graph, Calendar, History, Style, Agent console** / Zoom in; Zoom out; Fit to view / Enter/Exit full screen / **Developer → Reload window, Developer tools** |
+| View | Show/Hide Left sidebar; Show/Hide Right sidebar / **Views → Workspace explorer, File explorer, Starred & Recent, Tags, Search, Graph, Calendar, History, Style, Agent console** / Zoom in; Zoom out; Fit to view / Enter/Exit full screen / **Developer → Reload window, Developer tools** |
 | Window | **Split right; Split below** / Next document; Previous document; Search Document Tabs… / Platform window controls and open-window list |
 | Help | Search workspace…; Keyboard shortcuts / Release notes; Project documentation / **Copy diagnostic report** |
 

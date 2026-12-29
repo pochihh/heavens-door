@@ -1,8 +1,11 @@
+import {EditorMermaid} from './EditorMermaid';
 import {ProgressBlock} from './ProgressBlock';
 import {NodeViewWrapper,NodeViewContent,type NodeViewProps} from '@tiptap/react';
 import {CodeBlockContent} from './CodeBlockContent';
 import {ViewBlock} from './ViewBlock';
-export function ViewBlockNode({node,editor,getPos,deleteNode,updateAttributes,path}:NodeViewProps&{path?:string}){
+export function ViewBlockNode(props:NodeViewProps&{path?:string}){
+  const {node,editor,getPos,deleteNode,updateAttributes,path}=props;
+  if(node.attrs.language==='mermaid')return <EditorMermaid {...props}/>;
   if(node.attrs.language==='sp-bar')return <ProgressBlock node={node} editor={editor}/>;
   if(node.attrs.language!=='view-block')return <CodeBlockContent node={node} editor={editor} updateAttributes={updateAttributes}/>;
   let blockIndex=0;const position=getPos();editor.state.doc.forEach((node,pos)=>{if(position!==undefined&&pos<position&&node.type.name==='codeBlock'&&node.attrs.language==='view-block')blockIndex++;});

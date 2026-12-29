@@ -9,7 +9,7 @@ import { DocumentIcon } from './Icons';
 import { InlineName } from './InlineName';
 import { ActionMenu, type MenuState } from './Overlays';
 
-export function Breadcrumbs({documentKey,snapshot,onNavigate,onRename,onIcon}:{documentKey:string;snapshot:Snapshot;onNavigate:(key:string,mode?:NavigationMode)=>void;onRename:(key:string,name:string)=>Promise<void>;onIcon:()=>void}) {
+export function Breadcrumbs({layoutIcon,documentKey,snapshot,onNavigate,onRename,onIcon}:{layoutIcon?:'book'|'map';documentKey:string;snapshot:Snapshot;onNavigate:(key:string,mode?:NavigationMode)=>void;onRename:(key:string,name:string)=>Promise<void>;onIcon:()=>void}) {
   const info=documentInfo(documentKey,snapshot),folder=info.kind==='board'?parent(info.id):parent(info.path);
   const [menu,setMenu]=useState<MenuState|null>(null),dismiss=useCallback(()=>setMenu(null),[]);
   const ancestors: {name:string;key?:string;path:string}[]=[];
@@ -22,7 +22,7 @@ export function Breadcrumbs({documentKey,snapshot,onNavigate,onRename,onIcon}:{d
   return <nav className="document-breadcrumb" aria-label={ui.breadcrumbs.fileLocation}>
     {ancestors.map(item=><span className="breadcrumb-part" key={item.path}>{item.key?<button data-tooltip={item.path} onClick={()=>onNavigate(item.key!)} onContextMenu={e=>{e.preventDefault();context(item.key!,e.currentTarget,e.clientX,e.clientY);}} onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();const r=e.currentTarget.getBoundingClientRect();context(item.key!,e.currentTarget,r.left,r.bottom);}}}><DocumentIcon value={snapshot.preferences?.icons[item.key]} fallback={documentInfo(item.key,snapshot).icon}/><span>{item.name}</span></button>:<span data-tooltip={item.path}>{item.name}</span>}<span className="breadcrumb-divider" aria-hidden="true">/</span></span>)}
     <span className="breadcrumb-current" aria-current="page">
-      <button className="document-icon-button" aria-label={ui.icons.changeIcon} data-tooltip={tooltips.icons.changeIcon} onClick={onIcon}><DocumentIcon value={snapshot.preferences?.icons[documentKey]} fallback={info.icon}/></button>
+      <button className="document-icon-button" aria-label={ui.icons.changeIcon} data-tooltip={tooltips.icons.changeIcon} onClick={onIcon}><DocumentIcon value={snapshot.preferences?.icons[documentKey]} fallback={layoutIcon??info.icon}/></button>
       {editable?<InlineName name={info.kind==='card'?info.title.replace(/\.md$/,''):info.title} suffix={info.kind==='card'?'.md':''} tooltip={info.path||snapshot.root} onRename={name=>onRename(documentKey,name)}/>:<span data-tooltip={info.path||snapshot.root}>{info.title}</span>}
     </span>
     {menu&&<ActionMenu menu={menu} onClose={dismiss}/>}

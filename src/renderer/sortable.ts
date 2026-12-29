@@ -20,7 +20,7 @@ export function createDragPhantom(source:HTMLElement,rect=source.getBoundingClie
   while(parent){backing=source.ownerDocument.defaultView!.getComputedStyle(parent).backgroundColor;if(backing!=='transparent'&&!backing.endsWith(', 0)'))break;parent=parent.parentElement;}
   phantom.style.backgroundColor=backing;phantom.style.backgroundImage=`linear-gradient(${fill},${fill})`;
   Object.assign(phantom.style,{position:'fixed',left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px',margin:'0',zIndex:'1000',pointerEvents:'none',transition:'none'});
-  phantom.classList.add('drag-phantom');phantom.setAttribute('aria-hidden','true');phantom.inert=true;(source.closest('dialog[open]')??document.body).appendChild(phantom);
+  phantom.classList.add('drag-phantom');phantom.setAttribute('aria-hidden','true');phantom.inert=true;(source.closest('.property-popover,dialog[open]')??document.body).appendChild(phantom);
   return phantom;
 }
 // A release click may arrive after a render/task; the next press starts a new interaction.
@@ -52,7 +52,7 @@ export function useBookmarkDrag(target:RefObject<HTMLElement|null>,commit:(key:s
     const animations=new Map<HTMLElement,Animation>();
     const duplicate=[...list.querySelectorAll<HTMLElement>('[data-file-key]')].find(el=>el!==source&&el.dataset.fileKey===key);
     const area=groups.length?root:list.closest<HTMLElement>('[data-bookmark-target]')??list;
-    const scroller=vertical?(list.closest<HTMLElement>(reorderOnly?'.editor-body,.card-preview,.tag-view,.file-tree,.settings-content':'.nav-bottom')??list):list;
+    const scroller=vertical?(list.closest<HTMLElement>(reorderOnly?'.editor-body,.card-preview,.tag-view,.file-tree,.settings-content,.property-popover':'.nav-bottom')??list):list;
     const destination=()=>groups.length?[...groups].reverse().find(group=>{if(canDrop&&!canDrop(key,group.dataset.sortGroup??''))return false;const r=(group.closest('[data-sort-area]')??group).getBoundingClientRect();return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;}):list;
     const inside=()=>{const r=area.getBoundingClientRect(),clip=scroller.getBoundingClientRect();return !!destination()&&x>=r.left&&x<=r.right&&y>=Math.max(r.top,clip.top)&&y<=Math.min(r.bottom,clip.bottom);};
     const rows=()=>[...list.querySelectorAll<HTMLElement>(':scope > [data-file-key]')].filter(el=>el!==source&&el.dataset.fileKey!==key);

@@ -101,7 +101,7 @@ test('bulk tab closing stays in its group, saves drafts first and preserves the 
       default:throw new Error('Unexpected '+request.kind);
     }
   };
-  window.door={platform:'linux',assetUrl:(path:string)=>path,currentWorkspace:async()=>snapshot,onChange:()=>()=>{},onClosing:()=>()=>{},finishClosing:()=>{},cancelClosing:()=>{},request} as unknown as Bridge;
+  window.door={setWindowTheme:async()=>{},platform:'linux',assetUrl:(path:string)=>path,currentWorkspace:async()=>snapshot,onChange:()=>()=>{},onClosing:()=>()=>{},finishClosing:()=>{},cancelClosing:()=>{},request} as unknown as Bridge;
   const {App,session}=await import('../src/renderer/App');
   const settle=()=>act(async()=>{await session.run(async()=>{});await new Promise(resolve=>setTimeout(resolve,30));});
   const tab=(key:string)=>document.querySelector<HTMLElement>(`.note-pane[data-pane=one] [data-tab-key="${key}"]`)!;

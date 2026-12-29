@@ -2,11 +2,11 @@ import {common,createLowlight} from 'lowlight';
 import {ui} from '../text/ui';
 export const codeHighlight=createLowlight(common);
 codeHighlight.registerAlias({cpp:['c++'],csharp:['c#']});
-const labels:Record<string,string>={plaintext:ui.editorTools.plainText,cpp:'C++',c:'C',csharp:'C#',javascript:'JavaScript',typescript:'TypeScript',python:'Python',xml:'HTML / XML',css:'CSS',scss:'SCSS',json:'JSON',sql:'SQL',yaml:'YAML',vbnet:'Visual Basic .NET',objectivec:'Objective-C',php:'PHP',wasm:'WebAssembly'};
+const labels:Record<string,string>={mermaid:ui.mermaid.title,plaintext:ui.editorTools.plainText,cpp:'C++',c:'C',csharp:'C#',javascript:'JavaScript',typescript:'TypeScript',python:'Python',xml:'HTML / XML',css:'CSS',scss:'SCSS',json:'JSON',sql:'SQL',yaml:'YAML',vbnet:'Visual Basic .NET',objectivec:'Objective-C',php:'PHP',wasm:'WebAssembly'};
 const aliases:Record<string,string>={'':'plaintext','c++':'cpp','c#':'csharp',js:'javascript',jsx:'javascript',ts:'typescript',tsx:'typescript',py:'python',cs:'csharp',html:'xml',yml:'yaml',text:'plaintext',txt:'plaintext',sh:'bash'};
 export const codeLanguage=(value:string)=>aliases[value.toLowerCase()]??value;
 export const codeLabel=(value:string)=>labels[codeLanguage(value)]??value.charAt(0).toUpperCase()+value.slice(1);
-export const codeLanguages=codeHighlight.listLanguages().sort((a,b)=>codeLabel(a).localeCompare(codeLabel(b)));
+export const codeLanguages=[...codeHighlight.listLanguages(),'mermaid'].sort((a,b)=>codeLabel(a).localeCompare(codeLabel(b)));
 // Lowlight emits only token spans and text; never interpret code as document HTML.
 export function highlightCodePreview(code:HTMLElement){
  code.textContent=(code.textContent??'').replace(/\n$/,'');

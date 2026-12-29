@@ -81,7 +81,7 @@ The current refinement follows the user's supplied Notion database-menu captures
 - Close when the trigger scrolls away or disappears. Scrolling within the popup must keep it open. Portals/top-layer rendering prevent clipping but must not change the visual anchor to the app window or the whole view block.
 - Keep full settings navigation and destructive confirmations as their existing dialogs. Small view options and property editors remain local to the relevant control.
 
-**View setup:** View options opens a short menu containing Layout, Properties, Group, Rename and separated Duplicate/Remove actions. Each setting opens a focused subpanel in the same anchored surface with a Back control; returning restores the parent menu's focus and position. Property choices open on click, not merely hover. This avoids a tall combined form and cascading columns of menus. Simple choices apply immediately; creation and YAML editing retain explicit submit actions. Filter drafts save only through Done; Escape/outside click discard them.
+**View setup:** View options opens a short menu containing Layout, Properties, Group, Rename and separated Duplicate/Remove actions. Each setting opens a focused subpanel in the same anchored surface with a Back control; returning restores the parent menu's focus and position. Property choices open on click, not merely hover. This avoids a tall combined form and cascading columns of menus. Simple choices apply immediately. Valid filter, query, rename and YAML edits save when the popup closes, including Escape and outside clicks. Creating a new tag or View still requires a deliberate action.
 
 ## Current implementation gaps
 
@@ -117,3 +117,8 @@ Use `ConfirmationProvider` / `useConfirmation` for card deletion, history naviga
 ## Document links
 
 Website and email links in card previews and editors open through the system browser or mail app. Internal Markdown and wiki links keep the existing in-app navigation. Right-click a link for Open and Copy link address; resolved internal links also offer Open in new tab. The shared menu dismissal and focus rules apply, including clicks within the same card and Escape. Only HTTP, HTTPS and mailto URLs may leave the renderer; arbitrary file and executable protocols stay blocked.
+
+
+## Autosaved equation and diagram source
+
+Equation and Mermaid source popovers use `SourcePopover` and the normal card draft/save pipeline. Typing updates the draft immediately. Enter or Done finishes editing; Shift+Enter inserts a newline. IME confirmation stays in the editor. Escape, outside click, scrolling, blur or leaving the document closes the surface while preserving edits. Undo reverses the saved content; dismissal is not a discard action. Property settings and filters follow the shared autosave rules in the design system.

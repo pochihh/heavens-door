@@ -1,4 +1,5 @@
 import {NoticeBanner} from './NoticeBanner';
+import {StartupPage} from './StartupPage';
 import {useWorkspaceAppearance} from './WorkspaceAppearance';
 import {FileProblem} from './FileProblem';
 import {boardDropPosition} from '../board-drop';
@@ -21,7 +22,9 @@ import { remapKey } from '../path-remap';
 import {DateDisplayContext} from './DateProperty';
 import {DEFAULT_DATE_DISPLAY} from '../dates';
 import { DEFAULT_CARD_FOLDER, DEFAULT_TITLE_PLACEHOLDER } from '../shared';
-import { ViewBlockProvider } from './ViewBlock';
+import type {FolderLayout} from '../shared';
+import {ViewBlock, ViewBlockProvider } from './ViewBlock';
+import {PluginSession} from './PluginSettings';
 import {SettingsPanel} from './SettingsPanel';
 import { StyleView, type BoardSelection } from './StyleView';
 import { CardPopup } from './CardPopup';
@@ -36,7 +39,7 @@ import { Explorer } from './Explorer';
 import { SideDock, MODULE_IDS } from './Docks';
 import { WorkspaceMenu,WorkspaceManager } from './WorkspaceMenu';
 import {defaultDocks,findModule,revealModule,closeModule,moveModule,activeAfterRemoval,type ModuleId,type Docks,type DocumentsLayout} from '../layout';
-import { ActionMenu,TooltipHost,type MenuState } from './Overlays';
+import { ActionMenu,TooltipHost,type MenuAction,type MenuState } from './Overlays';
 import {useTabDrag} from './tab-drag';
 import {MainTabs} from './MainTabs';
 import { documentInfo, parent, cardPlacement } from './documents';
@@ -48,10 +51,16 @@ import { MAX_PANES, MAX_TABS, tabDocument, tabHistory, travelTab, mapPaneDocumen
 export const session=new Session(window.door);
 const attempt=(promise:Promise<unknown>)=>{void promise.catch(()=>undefined);};
 const defaults:Preferences={theme:'system',stem:'untitled',starred:[],recent:[],icons:{}};
-export function App() {return <ConfirmationProvider><Application/></ConfirmationProvider>;}
+export function App() {return <ConfirmationProvider><PluginSession.Provider value={session}><Application/></PluginSession.Provider></ConfirmationProvider>;}
 function Application() {
   const state=useSyncExternalStore(session.subscribe,session.getState);
   const opening=state.status===ui.status.openingWorkspace;
+  const theme=state.snapshot?(state.snapshot.preferences?.theme??'system'):'dark';
+  useLayoutEffect(()=>{
+    const query=matchMedia('(prefers-color-scheme: dark)');
+    const apply=()=>{const resolved=theme==='system'?(query.matches?'dark':'light'):theme;document.documentElement.dataset.theme=resolved;void window.door.setWindowTheme(resolved).catch(error=>console.error(error));};
+    apply();query.addEventListener('change',apply);return()=>query.removeEventListener('change',apply);
+  },[theme]);
   useEffect(()=>{
     const remove=window.door.onChange(()=>{if(session.state.snapshot)attempt(session.refresh());});
     const keyboard=(event:KeyboardEvent)=>{
@@ -63,8 +72,8 @@ function Application() {
     return()=>{remove();window.removeEventListener('keydown',keyboard,true);};
   },[]);
   return <><TooltipHost/>{state.snapshot?<WorkspaceShell key={state.snapshot.root} snapshot={state.snapshot}/>:
-    <div className={'app welcome-shell platform-'+window.door.platform} inert={opening}><div className="welcome-drag"/><div className="welcome">
-      <section className="workspace-start-manager" aria-label={ui.workspace.manage}><h1>{ui.workspace.manage}</h1><WorkspaceManager snapshot={null} session={session}/></section>
+    <div className={'app welcome-shell platform-'+window.door.platform} inert={opening}><div className="welcome-drag"><span>{ui.common.appName}</span></div><div className="welcome">
+      <StartupPage session={session}/>
 
     </div>{state.error&&<NoticeBanner key={state.error} message={state.error} onDismiss={()=>session.update({error:''})}/>}</div>}{opening&&<div className="workspace-loading" role="status" aria-live="polite" aria-busy="true"><div className="welcome-drag"/><div className="loading-message"><span className="loading-spinner" aria-hidden="true"/><strong>{ui.status.openingWorkspace}</strong><span>{ui.search.preparing}</span></div></div>}</>;
 }
@@ -101,6 +110,14 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
   useEffect(()=>{
     const drop=(event:Event)=>{
       const d=(event as CustomEvent<DocumentDrop>).detail,current=session.state.snapshot;if(!current)return;
+      if(d.targetCard||d.fragment?.imageWidth){
+        const board=current.boards.find(b=>b.folder===d.folder),from=d.selection?.board.path??d.path,to=d.targetCard??board?.path;
+        if(from&&to){
+          const point=d.targetCard?{}:d.atPointer?{x:d.x,y:d.y}:boardDropPosition(board,current.cards);
+          attempt(session.transferBlocks({from,to,insertion:d.insertion,fragment:d.fragment,placement:d.imagePlacement,copy:!!d.copy,...point}));
+        }
+        return;
+      }
       if(d.blocks&&d.path){const point=d.atPointer?{x:d.x,y:d.y}:boardDropPosition(current.boards.find(b=>b.folder===d.folder),current.cards);attempt(session.extractCardBlocks(d.path,d.blocks,d.folder,point.x,point.y));return;}
       if(d.note&&d.path){attempt(session.extractAssetNote(d.path,d.note.expected,d.note.id,d.folder,d.x,d.y));return;}
       if(d.selection&&d.kind==='board'&&d.source!==undefined){
@@ -192,11 +209,6 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
   const shownModules=[...(left?docks.left.groups:[]),...(right?docks.right.groups:[])].map(g=>tabs.drag?.family==='side'&&tabs.drag.group===g.id?activeAfterRemoval(g.tabs,g.active,tabs.drag.key):g.active);
   const historyVisible=shownModules.includes('history');
 
-  useEffect(()=>{
-    const query=matchMedia('(prefers-color-scheme: dark)');
-    const apply=()=>{document.documentElement.dataset.theme=prefs.theme==='system'?(query.matches?'dark':'light'):prefs.theme;};
-    apply();query.addEventListener('change',apply);return()=>query.removeEventListener('change',apply);
-  },[prefs.theme]);
   useWorkspaceAppearance(snapshot?.root,prefs);
   useEffect(()=>{
     if(historyVisible)attempt(session.history());
@@ -240,7 +252,40 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
     if(panes(layout).length>=MAX_PANES)return;
     const next=pane(tabDocument(p));setLayout(current=>splitPane(current,p.id,axis,next));setActiveId(next.id);
   }
-  function createFolder(folder:string,position?:{x:number;y:number},paneId=activeId){
+  function openLayout(folder:string,layout:FolderLayout,paneId=activeId){
+    const board=snapshot.boards.find(b=>b.folder===folder);if(!board)return;
+    const key='board:'+folder,memoryKey=paneId+':'+key;
+    attempt(session.run(async()=>{
+      await session.flush();await session.flushPreferences();
+      const result=await window.door.request<Mutation>({kind:'openLayout',folder,layout});
+      for(const pane of panes(layoutRef.current)){
+        if(pane.id===paneId||!pane.tabs.some(tab=>tabDocument(pane,tab)===key))continue;
+        const other=pane.id+':'+key,view=memories.current.get(other)??{};
+        view.folderLayout??=board.layout??'whiteboard';memories.current.set(other,view);
+      }
+      const view=memories.current.get(memoryKey)??{};view.folderLayout=layout;memories.current.set(memoryKey,view);
+      session.update({snapshot:result.snapshot,error:''});setBoardSelection(undefined);rememberViews();
+      open(key,paneId);
+    }));
+  }
+  function folderActions(folder:string,paneId=activeId):MenuAction[]{
+    const board=snapshot.boards.find(b=>b.folder===folder);if(!board)return [];
+    const key='board:'+folder,memoryKey=paneId+':'+key;
+    const selected=board.bookshelf&&(!board.revision||(memories.current.get(memoryKey)?.folderLayout??board.layout)==='bookshelf')?'bookshelf':'whiteboard';
+    const actions:MenuAction[]=[{label:ui.folders.openAs,submenu:(['whiteboard','bookshelf'] as const).map(layout=>({label:ui.folders[layout],checked:layout===selected,run:()=>openLayout(folder,layout,paneId)}))}];
+    if(board.revision&&board.bookshelf&&!snapshot.fileErrors?.[board.bookshelf.path]){
+      const path=selected==='bookshelf'?board.bookshelf.path:board.path,name=ui.folders[selected],label=ui.folders.remove(name);
+      actions.push({label,icon:'trash',danger:true,run:()=>attempt((async()=>{
+        const expected=await window.door.request<string>({kind:'fileStamp',path});
+        if(!await confirm({title:label,message:ui.folders.confirmRemove(name),accept:label,danger:true}))return;
+        await session.fileOperation({action:'trash',path,expected},label);
+        for(const [id,memory] of memories.current)if(id.slice(id.indexOf(':')+1)===key)delete memory.folderLayout;
+        rememberViews();
+      })().catch(error=>session.update({error:String(error)})))});
+    }
+    return actions;
+  }
+  function createFolder(folder:string,position?:{x:number;y:number},paneId=activeId,layoutType?:FolderLayout){
     // Toolbar and Explorer creation use the visible parent canvas when available.
     const visible=panes(layout).find(p=>p.id===paneId&&tabDocument(p)==='board:'+folder);
     const canvas=visible&&[...document.querySelectorAll<HTMLElement>('.note-pane')].find(el=>el.dataset.pane===paneId)?.querySelector('.canvas');
@@ -248,9 +293,9 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
     const placement=position;
     attempt(session.run(async()=>{
       await session.flush();
-      const result=await window.door.request<Mutation>({kind:'createFolder',parent:folder,position:placement});
-      session.undoHistory.record(ui.history.createWhiteboard,result.edits);session.update({snapshot:result.snapshot,error:''});
-      if(!placement){const created=result.snapshot.boards.find(b=>result.edits.some(e=>e.path===b.path&&e.before===null));if(created)open('board:'+created.folder,paneId);}
+      const result=await window.door.request<Mutation>({kind:'createFolder',parent:folder,position:placement,layout:layoutType??prefs.folderLayout});
+      session.undoHistory.record(result.edits.some(e=>e.path.endsWith('.bookshelf'))?ui.folders.newBookshelf:ui.history.createWhiteboard,result.edits);session.update({snapshot:result.snapshot,error:''});
+      if(!placement){const created=result.snapshot.boards.find(b=>result.edits.some(e=>(e.path===b.path||e.path===b.bookshelf?.path)&&e.before===null));if(created)open('board:'+created.folder,paneId);}
     }));
   }
   function createCard(folder?:string,x?:number,y?:number,paneId=activeId){
@@ -269,7 +314,15 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
     else if(command==='undo'||command==='redo')attempt(session.undo(command==='redo'));
   }
   function star(key:string){changePrefs(p=>({starred:p.starred.includes(key)?p.starred.filter(k=>k!==key):[...p.starred,key]}));}
-  function docIcon(key:string){const info=documentInfo(key,snapshot);return <DocumentIcon value={prefs.icons[key]} fallback={info.icon}/>;}
+  function docIcon(key:string,pane?:string){
+    const info=documentInfo(key,snapshot),view=pane&&info.kind==='board'?memories.current.get(pane+':'+key)?.folderLayout:undefined;
+    return <DocumentIcon value={prefs.icons[key]} fallback={view==='bookshelf'?'book':view==='whiteboard'?'map':info.icon}/>;
+  }
+  function chooseIcon(icon:string){setCustomIcon(icon);changePrefs(p=>({icons:{...p.icons,[iconKey]:icon}}));}
+  function closeModal(){
+    if(modal==='settings'&&document.activeElement instanceof HTMLElement)document.activeElement.blur();
+    setModal(null);
+  }
   function editIcon(key:string){setIconKey(key);setCustomIcon(prefs.icons[key]??'');setModal('icon');}
   async function navigate(key:string,id:string,mode:NavigationMode='same',annotation?:{id:string;token:number}){
     try{
@@ -295,6 +348,7 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
       const next=navigateTab(layout,activeId,boardKey,'new',prefs.newSplitDirection);
       await session.flush();session.update({draft:null});
       setLayout(next.tree);setActiveId(next.active);
+      const id=next.active+':'+boardKey;memories.current.set(id,{...memories.current.get(id),folderLayout:'whiteboard'});
       setReveal({pane:next.active,path:target.board.path,placement:target.placement.id,token:Date.now()});
       changePrefs(p=>({recent:[boardKey,...p.recent.filter(k=>k!==boardKey)].slice(0,30)}));
     }));
@@ -342,28 +396,31 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
     const memoryKey=p.id+':'+documentKey;
     let memory=memories.current.get(memoryKey);if(!memory){memory={};memories.current.set(memoryKey,memory);}
     const board=info?.kind==='board'?snapshot.boards.find(b=>b.folder===info.id):undefined;
-    const problemPath=info?.kind==='board'?(board?.path??info.path):info?.path;
+    const shelf=board?.bookshelf&&(!board.revision||(memory.folderLayout??board.layout)==='bookshelf')?board.bookshelf:undefined;
+    const problemPath=info?.kind==='board'?(shelf?.path??board?.path??info.path):info?.path;
     const problem=problemPath?snapshot.fileErrors?.[problemPath]:undefined;
     const tag=info?.kind==='tag'?snapshot.tags?.find(t=>t.path===info.id):undefined;
     return <section className={'note-pane '+(focused?'active-pane':'')} style={{'--document-fill':info?.kind==='card'?tintColor(cardFill(snapshot.cards.find(c=>c.id===info.id))):undefined} as CSSProperties} data-pane={p.id} data-active={focused&&!popup} aria-label={ui.layout.mainDockTabGroup} onPointerDownCapture={e=>{if(!focused&&!(e.target as HTMLElement).closest('[data-tab-strip]'))focusPane(p);}}>
-      <MainTabs group={p.id} active={p.active} items={p.tabs.map(key=>{const info=documentInfo(tabDocument(p,key),snapshot);return {key,title:info.title,path:info.path,boardFolder:info.kind==='board'?info.id:undefined,icon:docIcon(tabDocument(p,key))};})} dragging={!!tabs.drag} onSelect={key=>selectTab(p,key)} onClose={key=>close(p,key)} onMenu={showTabMenu} onDrag={(e,key)=>tabs.begin(e,{family:'main',group:p.id,key,document:tabDocument(p,key)})} actions={[
+      <MainTabs group={p.id} active={p.active} items={p.tabs.map(key=>{const info=documentInfo(tabDocument(p,key),snapshot);return {key,title:info.title,path:info.path,boardFolder:info.kind==='board'?info.id:undefined,icon:docIcon(tabDocument(p,key),p.id)};})} dragging={!!tabs.drag} onSelect={key=>selectTab(p,key)} onClose={key=>close(p,key)} onMenu={showTabMenu} onDrag={(e,key)=>tabs.begin(e,{family:'main',group:p.id,key,document:tabDocument(p,key)})} actions={[
         {label:ui.layout.splitRight,icon:'splitRight',separatorBefore:true,disabled:panes(layout).length>=MAX_PANES,run:()=>split(p,'row')},
         {label:ui.layout.splitDown,icon:'splitDown',disabled:panes(layout).length>=MAX_PANES,run:()=>split(p,'column')},
         {label:ui.layout.closeTabGroup,icon:'close',separatorBefore:true,disabled:panes(layout).length===1,run:()=>attempt((async()=>{await session.select(null);const next=removePane(layout,p.id);if(next){setLayout(next);setActiveId(panes(next)[0].id);}})())},
       ]}/>
       {info&&<div className="document-toolbar">
-        <Breadcrumbs key={documentKey} documentKey={documentKey} snapshot={snapshot} onNavigate={(key,mode)=>navigate(key,p.id,mode)} onIcon={()=>editIcon(documentKey)} onRename={async(key,name)=>{const info=documentInfo(key,session.state.snapshot!);if(info.kind==='card')await session.renameCard(info.id,name);else if(info.id)await session.renameBoard(info.id,name);else if(await confirm({title:ui.workspace.rename,message:ui.workspace.renameHome(session.state.snapshot!.name,name),accept:ui.workspace.rename})){await session.run(async()=>{await session.flush();await window.door.renameWorkspace(session.state.snapshot!.root,name);});await session.refresh();}}}/>
+        <Breadcrumbs key={documentKey} layoutIcon={board?shelf?'book':'map':undefined} documentKey={documentKey} snapshot={snapshot} onNavigate={(key,mode)=>navigate(key,p.id,mode)} onIcon={()=>editIcon(documentKey)} onRename={async(key,name)=>{const info=documentInfo(key,session.state.snapshot!);if(info.kind==='card')await session.renameCard(info.id,name);else if(info.id)await session.renameBoard(info.id,name);else if(await confirm({title:ui.workspace.rename,message:ui.workspace.renameHome(session.state.snapshot!.name,name),accept:ui.workspace.rename})){await session.run(async()=>{await session.flush();await window.door.renameWorkspace(session.state.snapshot!.root,name);});await session.refresh();}}}/>
         <div className="tab-navigation"><Tool icon="back" label={tooltips.navigation.back} disabled={history.index===0} onClick={()=>travel(p,-1)}/><Tool icon="forward" label={tooltips.navigation.forward} disabled={history.index>=history.entries.length-1} onClick={()=>travel(p,1)}/></div>
         <div className="toolbar-spacer"/>
         {info.kind==='card'&&<Tool icon="more" label={tooltips.whiteboard.cardActions} onClick={e=>{const anchor=e.currentTarget,r=anchor.getBoundingClientRect();setTabMenu({anchor,x:r.left,y:r.bottom,actions:[{label:ui.editorTools.sourceMode,icon:'source',checked:!!memory.source,checkType:'checkbox',run:()=>{attempt(session.run(async()=>{await session.flush();memory.source=!memory.source;rememberViews();setLayout(current=>({...current}));setTabMenu(null);if(!focused)focusPane(p);}));}},{label:ui.common.openInPopup,icon:'popup',run:()=>{void previewCard(documentKey,p.id);}},{label:ui.common.openInNewTab,icon:'external',run:()=>{void navigate(documentKey,p.id,'new');}},{label:ui.common.openInAnotherTabGroup,icon:'splitRight',run:()=>{void navigate(documentKey,p.id,'other');}},{label:ui.card.delete,icon:'trash',danger:true,separatorBefore:true,run:()=>attempt(deleteCard(info.id))}]});}}/>}
         <Tool icon="star" className={prefs.starred.includes(documentKey)?'is-starred':''} label={prefs.starred.includes(documentKey)?tooltips.common.removeFromStarred:tooltips.common.addToStarred} onClick={()=>star(documentKey)}/>
-        {info.kind==='board'&&<Tool icon="more" label={tooltips.whiteboard.whiteboardActions} aria-haspopup="menu" onClick={e=>{const anchor=e.currentTarget,r=anchor.getBoundingClientRect();setTabMenu({anchor,x:r.right,y:r.bottom,actions:[
-          {label:ui.common.newCard,icon:'note',run:()=>createCard(info.id,80,80,p.id)},
-          {label:ui.common.newWhiteboard,icon:'map',run:()=>createFolder(info.id,undefined,p.id)},
+        {info.kind==='board'&&<Tool icon="more" label={shelf?tooltips.whiteboard.bookshelfActions:tooltips.whiteboard.whiteboardActions} aria-haspopup="menu" onClick={e=>{const anchor=e.currentTarget,r=anchor.getBoundingClientRect();setTabMenu({anchor,x:r.right,y:r.bottom,actions:[
+          ...folderActions(info.id,p.id),
+          {label:ui.common.newCard,separatorBefore:true,icon:'note',run:()=>shelf?createCard(info.id,undefined,undefined,p.id):createCard(info.id,80,80,p.id)},
+          {label:ui.common.newWhiteboard,icon:'map',run:()=>createFolder(info.id,undefined,p.id,'whiteboard')},
+          {label:ui.folders.newBookshelf,icon:'book',run:()=>createFolder(info.id,undefined,p.id,'bookshelf')},
           {label:ui.common.openInNewTab,icon:'external',separatorBefore:true,run:()=>{void navigate(documentKey,p.id,'new');}},
           {label:ui.common.openInAnotherTabGroup,icon:'splitRight',run:()=>{void navigate(documentKey,p.id,'other');}},
           {label:ui.icons.changeIcon,icon:'art',run:()=>editIcon(documentKey)},
-          ...(info.id?[{label:ui.whiteboard.delete,icon:'trash' as const,danger:true,separatorBefore:true,run:()=>attempt(session.deleteBoard(info.id,names=>confirm({title:ui.whiteboard.deleteTitle,message:ui.whiteboard.confirmDelete(names),accept:ui.whiteboard.delete,danger:true})))}]:[])
+          ...(info.id?[{label:board?.bookshelf?ui.folders.deleteFolder:ui.whiteboard.delete,icon:'trash' as const,danger:true,separatorBefore:true,run:()=>attempt(session.deleteBoard(info.id,names=>confirm({title:board?.bookshelf?ui.folders.deleteFolder:ui.whiteboard.deleteTitle,message:ui.whiteboard.confirmDelete(names),accept:board?.bookshelf?ui.folders.deleteFolder:ui.whiteboard.delete,danger:true})))}]:[])
         ]});}}/>}
 
       </div>}
@@ -371,7 +428,15 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
         {!info?(tabs.drag?.family==='main'&&tabs.drag.group===p.id?<div className="empty-pane" aria-label={ui.layout.emptyTabGroup}/>:<div className="empty-pane"><button data-tooltip={tooltips.whiteboard.openRoot} onClick={()=>open('board:',p.id)}><Icon name="map"/>{ui.whiteboard.openWhiteboard}</button></div>):
           problem&&problemPath?<FileProblem key={problemPath} path={problemPath} message={problem} snapshot={snapshot} session={session} onHistory={()=>changeDocks(revealModule(docks,'history'))}/>:!info.exists?<p className="notice">{info.kind==='system'||info.kind==='graph'?ui.system.disabled:ui.errors.fileMissing}</p>:
           info.kind==='graph'?<GraphView key={documentKey} snapshot={snapshot} onOpen={key=>previewCard(key,p.id)} onNavigate={(key,mode)=>navigate(key,p.id,mode)} onMode={graphMode=>changePrefs(()=>({graphMode}))}/>:info.kind==='system'?<SystemView key={documentKey} id={info.id as SystemEntry} snapshot={snapshot} session={session} onOpen={key=>navigate(key,p.id,'new')} onJournalOpen={key=>open(key,p.id,true)} onPreview={key=>previewCard(key,p.id)} onTemplate={path=>{setTemplatePath(path);setTemplateOpen(true);}}/>:
-          board?<BoardView key={documentKey} reveal={reveal?.pane===p.id&&reveal.path===board.path?reveal:undefined} onRevealed={()=>setReveal(undefined)} board={board} onSelection={setBoardSelection} onStyle={()=>changeDocks(revealModule(docks,'style'))} snapshot={snapshot} session={session} active={focused&&!popup} memory={memory} onActivate={()=>setActiveId(p.id)} onOpen={key=>open(key,p.id)} onPreview={key=>previewCard(key,p.id)} onNavigate={(key,mode)=>navigate(key,p.id,mode)} onCreate={(x,y)=>createCard(info.id,x,y,p.id)} onCreateBoard={(x,y)=>createFolder(info.id,{x,y},p.id)} onViewChange={rememberViews} onCycleInput={()=>changePrefs(p=>({whiteboardInput:({auto:'mouse',mouse:'trackpad',trackpad:'auto'} as const)[p.whiteboardInput??'auto']}))}/>:
+          shelf&&board?<section key={shelf.path} className="system-library bookshelf" data-drop-folder={info.id} data-drop-kind="folder" data-drop-name={board.name} aria-label={ui.folders.bookshelf}>
+            <div className="system-heading"><DocumentIcon value={prefs.icons[documentKey]} fallback="book" size={24}/><h1>{board.name}</h1></div>
+            {board.cards.some(item=>item.folder)&&<nav aria-label={ui.folders.subfolders}>{board.cards.filter(item=>item.folder).map(item=>{
+              const key='board:'+item.folder;
+              return <button key={key} onClick={()=>open(key,p.id)}>{docIcon(key)}<span>{documentInfo(key,snapshot).title}</span></button>;
+            })}</nav>}
+            <ViewBlock bookshelf={shelf} path={shelf.path} source={shelf.source} onChange={next=>session.saveViewBlock(shelf.path,shelf.revision,0,shelf.source,next)}/>
+          </section>:
+          board?<BoardView key={documentKey} reveal={reveal?.pane===p.id&&reveal.path===board.path?reveal:undefined} onRevealed={()=>setReveal(undefined)} board={board} onSelection={setBoardSelection} onStyle={()=>changeDocks(revealModule(docks,'style'))} snapshot={snapshot} session={session} active={focused&&!popup} memory={memory} onActivate={()=>setActiveId(p.id)} onOpen={key=>open(key,p.id)} onPreview={key=>previewCard(key,p.id)} onNavigate={(key,mode)=>navigate(key,p.id,mode)} onCreate={(x,y)=>createCard(info.id,x,y,p.id)} onCreateBoard={(x,y,type)=>createFolder(info.id,{x,y},p.id,type)} onViewChange={rememberViews} onCycleInput={()=>changePrefs(p=>({whiteboardInput:({auto:'mouse',mouse:'trackpad',trackpad:'auto'} as const)[p.whiteboardInput??'auto']}))}/>:
           tag&&!featureEnabled(prefs,'tags')?<FileView key={documentKey} path={info.path} snapshot={snapshot} memory={memory} onViewChange={rememberViews}/>:tag?<TagView key={documentKey} onPreview={key=>previewCard(key,p.id)} tag={tag} snapshot={snapshot} session={session} onOpen={key=>open(key,p.id)} memory={memory} onViewChange={rememberViews}/>:
           info.kind==='file'?<FileView key={documentKey} path={info.path} snapshot={snapshot} memory={memory} onViewChange={rememberViews}/>:<NoteView revealAnnotation={annotationReveal?.pane===p.id&&annotationReveal.key===documentKey?annotationReveal:undefined} suspended={!!popup} key={documentKey} path={info.path} session={session} snapshot={snapshot} active={focused&&!popup} memory={memory} onActivate={()=>{setActiveId(p.id);attempt(session.select(info.path));}} onOpen={key=>navigate(key,p.id)} onViewChange={rememberViews}/>}
       </ViewBlockProvider></div>
@@ -393,14 +458,14 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
     if(module==='calendar')return <CalendarView snapshot={snapshot} session={session} onOpen={key=>open(key,activeId,true)}/>;
     if(module==='style'){
       const board=snapshot.boards.find(b=>'board:'+b.folder===tabDocument(active)),card=snapshot.cards.find(c=>'card:'+c.id===tabDocument(active));
-      return <StyleView board={board} card={card} cardInfos={snapshot.cards} palette={prefs.palette} selection={boardSelection?.path===board?.path?boardSelection:undefined} session={session} onPalette={palette=>session.run(async()=>{
+      return <StyleView board={board?.bookshelf&&(memories.current.get(activeId+':'+tabDocument(active))?.folderLayout??board.layout)==='bookshelf'?undefined:board} card={card} cardInfos={snapshot.cards} palette={prefs.palette} selection={boardSelection?.path===board?.path?boardSelection:undefined} session={session} onPalette={palette=>session.run(async()=>{
         await session.flushPreferences();const snapshot=await window.door.request<Snapshot>({kind:'preferences',patch:{palette}});session.update({snapshot});
       })}/>;
     }
     if(module==='history')return <><div className="module-toolbar"><div className="toolbar-spacer"/><Tool icon="plus" label={tooltips.history.saveCheckpoint} disabled={!snapshot.historyAvailable} onClick={()=>attempt(session.checkpoint())}/></div><HistoryPanel session={session}/></>;
     if(module==='search')return <SearchView session={session} snapshot={snapshot} onReveal={showOnBoard} onOpen={open} onSplit={openBeside}/>;
     if(module==='agent')return <div className="agent-empty">{ui.agent.disconnected}</div>;
-    return <Explorer key={module} module={module} starredTarget={starredTarget} snapshot={snapshot} prefs={prefs} activeKey={tabDocument(active)} session={session} onOpen={open} onSplit={openBeside} onFolder={createFolder} onCard={createCard} onIcon={editIcon} onPrefs={changePrefs} onSettings={page=>{setSettingsPage(page);setModal('settings');}}/>;
+    return <Explorer key={module} module={module} starredTarget={starredTarget} snapshot={snapshot} prefs={prefs} activeKey={tabDocument(active)} session={session} onOpen={open} onSplit={openBeside} onFolder={(folder,type)=>createFolder(folder,undefined,activeId,type)} layoutActions={folderActions} onLayout={openLayout} onCard={createCard} onIcon={editIcon} onPrefs={changePrefs} onSettings={page=>{setSettingsPage(page);setModal('settings');}}/>;
   }
   return <DateDisplayContext value={{display:prefs.dateDisplay??DEFAULT_DATE_DISPLAY,onChange:dateDisplay=>session.run(async()=>{await session.flushPreferences();session.update({snapshot:await window.door.request<Snapshot>({kind:'preferences',patch:{dateDisplay}})});})}}><div className={'app platform-'+window.door.platform+(tabs.drag?' docking':'')} data-left-open={left} inert={state.status===ui.status.openingWorkspace||state.status===ui.status.changingHistory} style={{'--card-title-placeholder':JSON.stringify(prefs.titlePlaceholder??DEFAULT_TITLE_PLACEHOLDER),'--sidebar-width':docks.left.width+'px','--dock-width':docks.right.width+'px'} as CSSProperties}>
     <header className="window-toolbar">
@@ -415,8 +480,7 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
     </header>
     <div className={"workspace-body "+(!left?"no-sidebar":"")}>
       <nav className="activity-bar" aria-label={ui.layout.actionRibbon}>
-        <ActionHub value={prefs.actionHub} onChange={actionHub=>changePrefs(()=>({actionHub}))} enabled={command=>{const module=hubModule(command);return module?enabledModule(module):command!=='templates'||featureEnabled(prefs,'templates');}} selected={command=>{const module=hubModule(command),placed=module&&!docks.closed?.[module]?findModule(docks,module):null;return !!placed&&!docks[placed.side].collapsed&&placed.group.active===module;}} onRun={runHubCommand}/>
-        <div className="toolbar-spacer"/><Tool icon="settings" label={tooltips.settings.open} onClick={()=>setModal('settings')}/>
+        <ActionHub bookshelf={prefs.folderLayout==='bookshelf'} value={prefs.actionHub} onChange={actionHub=>changePrefs(()=>({actionHub}))} enabled={command=>{const module=hubModule(command);return module?enabledModule(module):command!=='templates'||featureEnabled(prefs,'templates');}} selected={command=>{const module=hubModule(command),placed=module&&!docks.closed?.[module]?findModule(docks,module):null;return !!placed&&!docks[placed.side].collapsed&&placed.group.active===module;}} onRun={runHubCommand}/>
       </nav>
       <SideDock side="left" docks={docks} drag={tabs.drag} onTabDrag={tabs.begin} onChange={changeDocks} onPreview={setDocks} renderModule={renderModule} enabled={enabledModule}/>
       {left&&<Divider value={docks.left.width} label={ui.layout.resizeLeftSideDock} onChange={value=>changeDocks({...docks,left:{...docks.left,width:Math.max(180,Math.min(520,value))}})}/>}
@@ -425,6 +489,7 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
       <SideDock side="right" docks={docks} drag={tabs.drag} onTabDrag={tabs.begin} onChange={changeDocks} onPreview={setDocks} renderModule={renderModule} enabled={enabledModule}/>
     </div>
     <footer className="statusbar">
+      <Tool icon="settings" label={tooltips.settings.open} onClick={()=>setModal('settings')}/>
       <div className="toolbar-spacer"/>
       <span data-tooltip={tooltips.status.syncOff}><Icon name="sync" size={13}/>{ui.status.syncOff}</span>
       <span role="status" data-tooltip={state.error||state.status}>{state.status===ui.status.savedLocally?ui.status.saved:state.status}</span>
@@ -434,12 +499,12 @@ function WorkspaceShell({snapshot}:{snapshot:Snapshot}) {
     {searchOpen&&<SearchDialog session={session} snapshot={snapshot} onReveal={showOnBoard} onOpen={open} onSplit={openBeside} onClose={()=>setSearchOpen(false)}/>}
     {tabMenu&&<ActionMenu menu={tabMenu} onClose={dismissTabMenu}/>}
 
-    {modal&&<dialog ref={modalRef} className="modal-shade settings-modal" aria-label={modal==='settings'?ui.settings.title:undefined} onCancel={e=>{e.preventDefault();setModal(null);}} onPointerDown={e=>{if(e.target===e.currentTarget)setModal(null);}}><section className={"settings "+(modal==='settings'?'settings-window':modal==='workspaces'?'workspace-manager-window':'')} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();setModal(null);}if(e.key==='Tab'){const items=[...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary')].filter(el=>el.getClientRects().length),first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}} role="dialog" aria-modal="true" aria-label={modal==='workspaces'?ui.workspace.manage:modal==='settings'?ui.settings.title:modal==='icon'?ui.icons.changeIcon:ui.migration.title}>
-      <div className="panel-title"><strong>{modal==='workspaces'?ui.workspace.manage:modal==='settings'?ui.settings.title:modal==='icon'?ui.icons.changeIcon:ui.migration.title}</strong><Tool icon="close" label={tooltips.common.closeDialog} onClick={()=>setModal(null)}/></div>
-      {modal==='workspaces'?<WorkspaceManager snapshot={snapshot} session={session}/>:modal==='settings'?<SettingsPanel initialPage={settingsPage} snapshot={snapshot} prefs={prefs} onCreateFolder={path=>session.run(async()=>{await session.flushPreferences();const snapshot=await session.bridge.request<Snapshot>({kind:'ensureFolder',path});session.update({snapshot,error:''});})} onCreateTemplate={period=>session.createTemplate(period)} onChange={patch=>changePrefs(()=>patch)} onResetDocks={()=>changeDocks(defaultDocks())} rootCards={rootCards.length} onMigrate={()=>setModal('migration')}/>:
-      modal==='icon'?<form className="settings-body" onSubmit={e=>{e.preventDefault();changePrefs(p=>({icons:{...p.icons,[iconKey]:customIcon}}));setModal(null);}}>
+    {modal&&<dialog ref={modalRef} className="modal-shade settings-modal" aria-label={modal==='settings'?ui.settings.title:undefined} onCancel={e=>{e.preventDefault();closeModal();}} onPointerDown={e=>{if(e.target===e.currentTarget)closeModal();}}><section className={"settings "+(modal==='settings'?'settings-window':modal==='workspaces'?'workspace-manager-window':'')} onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();closeModal();}if(e.key==='Tab'){const items=[...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary')].filter(el=>el.getClientRects().length),first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}} role="dialog" aria-modal="true" aria-label={modal==='workspaces'?ui.workspace.manage:modal==='settings'?ui.settings.title:modal==='icon'?ui.icons.changeIcon:ui.migration.title}>
+      {modal!=='workspaces'&&<div className="panel-title"><strong>{modal==='settings'?ui.settings.title:modal==='icon'?ui.icons.changeIcon:ui.migration.title}</strong><Tool icon="close" label={tooltips.common.closeDialog} onClick={()=>closeModal()}/></div>}
+      {modal==='workspaces'?<WorkspaceManager snapshot={snapshot} session={session} onClose={()=>setModal(null)}/>:modal==='settings'?<SettingsPanel initialPage={settingsPage} snapshot={snapshot} prefs={prefs} onCreateFolder={path=>session.run(async()=>{await session.flushPreferences();const snapshot=await session.bridge.request<Snapshot>({kind:'ensureFolder',path});session.update({snapshot,error:''});})} onCreateTemplate={period=>session.createTemplate(period)} onChange={patch=>changePrefs(()=>patch)} onResetDocks={()=>changeDocks(defaultDocks())} rootCards={rootCards.length} onMigrate={()=>setModal('migration')}/>:
+      modal==='icon'?<form className="settings-body" onSubmit={e=>{e.preventDefault();setModal(null);}}>
         <div className="icon-selection"><DocumentIcon value={customIcon} fallback={documentInfo(iconKey,snapshot).icon}/><span>{customIcon?ui.icons.selectedIcon:ui.icons.defaultIcon}</span></div>
-        <Suspense fallback={<small>{ui.icons.loading}</small>}><IconPicker onSelect={setCustomIcon}/></Suspense><div className="dialog-actions"><button type="button" data-tooltip={tooltips.icons.restoreDefault} onClick={()=>setCustomIcon('')}>{ui.common.default}</button><button className="primary" data-tooltip={tooltips.icons.save}>{ui.common.save}</button></div>
+        <Suspense fallback={<small>{ui.icons.loading}</small>}><IconPicker onSelect={chooseIcon}/></Suspense><div className="dialog-actions"><button type="button" data-tooltip={tooltips.icons.restoreDefault} onClick={()=>chooseIcon('')}>{ui.common.default}</button><button className="primary" >{ui.common.done}</button></div>
       </form>:<div className="settings-body"><p>{ui.migration.description(rootCards.length)}</p><p>{ui.migration.preservedData}</p><button className="primary" data-tooltip={tooltips.migration.moveCards} onClick={()=>attempt(session.run(async()=>{await session.flush();const result=await window.door.request<Snapshot>({kind:'migrateRoot'});session.undoHistory.clear();session.update({snapshot:result,draft:null,error:''});setModal(null);}))}>{ui.migration.moveCards}</button></div>}
     {modal==='settings'&&state.error&&<NoticeBanner key={state.error} message={state.error} root={snapshot.root} document={ui.settings.title} onDismiss={()=>session.update({error:''})}/>}
     </section></dialog>}

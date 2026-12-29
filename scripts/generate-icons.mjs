@@ -4,13 +4,21 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {XMLParser,XMLValidator} from 'fast-xml-parser';
+import {XMLParser,XMLBuilder,XMLValidator} from 'fast-xml-parser';
 import {runIconsTool} from 'app-builder-lib/out/toolsets/icons.js';
 import {styledLogo} from '../src/icon-style.ts';
 const require=createRequire(import.meta.url),repo=fileURLToPath(new URL('..',import.meta.url)),builderVersion=require('app-builder-lib/package.json').version;
 const names=['icon','test-icon'],styles=['macos','windows','linux'],linuxSizes=[16,24,32,48,64,128,256,512];
 const base=(name,style)=>name+(style==='macos'?'':'-'+style),digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const outputs=names.flatMap(name=>[...styles.flatMap(style=>[base(name,style)+'.svg',base(name,style)+'.png']),name+'.icns',name+'.ico',...linuxSizes.map(size=>(name==='icon'?'icons':'test-icons')+'/'+size+'x'+size+'.png')]);
+outputs.push('logo-mark.svg');
+export function startupLogo(source){
+ const text=source.toString();assert.ok(!/<!DOCTYPE|<!ENTITY/i.test(text)&&XMLValidator.validate(text)===true,'Invalid logo SVG');
+ const data=new XMLParser({preserveOrder:true,ignoreAttributes:false}).parse(text),svg=data.find(node=>node.svg);assert.ok(svg,'Missing SVG root');
+ const box=String(svg[':@']?.['@_viewBox']).trim().split(/[\s,]+/).map(Number);assert.ok(box.length===4&&box.every(Number.isFinite)&&box[2]>0&&box[3]>0,'Invalid SVG viewBox');
+ svg.svg=svg.svg.filter(node=>{const a=node[':@']??{};return !(node.rect&&Number(a['@_x']??0)===box[0]&&Number(a['@_y']??0)===box[1]&&Number(a['@_width'])===box[2]&&Number(a['@_height'])===box[3]);});
+ return new XMLBuilder({preserveOrder:true,ignoreAttributes:false}).build(data);
+}
 export function pngSize(bytes){assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a','Invalid icon PNG');return [bytes.readUInt32BE(16),bytes.readUInt32BE(20)];}
 export function icnsFrames(bytes){
  assert.equal(bytes.toString('ascii',0,4),'icns');assert.equal(bytes.readUInt32BE(4),bytes.length);const frames=new Map();
@@ -28,6 +36,7 @@ export async function prepareIcons(root=repo,convert=runIconsTool){
  try{const saved=JSON.parse(await fs.readFile(manifest,'utf8'));if(saved?.key===key&&saved.files&&await Promise.all(outputs.map(async file=>saved.files[file]===digest(await fs.readFile(join(build,file))))).then(values=>values.every(Boolean)))return {generated:false,files:outputs.length};}catch(error){if(!['ENOENT'].includes(error.code)&&!(error instanceof SyntaxError))throw error;}
  await fs.mkdir(build,{recursive:true});const temporary=await fs.mkdtemp(join(build,'.icons-'));
  try{
+  await fs.writeFile(join(temporary,'logo-mark.svg'),startupLogo(sources[0]));
   for(const [index,name] of names.entries())for(const style of styles){
    const stem=base(name,style),svgFile=join(temporary,stem+'.svg'),work=join(temporary,stem+'-work');await fs.writeFile(svgFile,styledLogo('data:image/svg+xml;base64,'+sources[index].toString('base64'),style));
    // The converter exposes its full-resolution PNG in the ICNS ic10 frame.

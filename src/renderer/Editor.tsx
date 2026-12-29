@@ -16,7 +16,10 @@ import type { CardInfo } from '../shared';
 import { unsupported, preview, markdownSource } from './markdown';
 import { withCardTitle } from '../card-title';
 import {EditorControls} from './EditorControls';
-import {NodeSelection,Plugin,PluginKey} from '@tiptap/pm/state';
+import {copyBlocks,pastedBlocks} from './block-clipboard';
+import {editorBlocks,extractEditorBlocks} from './editor-blocks';
+import {Slice} from '@tiptap/pm/model';
+import {NodeSelection,Plugin,PluginKey,TextSelection} from '@tiptap/pm/state';
 import {EditorMentions} from './EditorMentions';
 import {useDocumentLinks} from './DocumentLink';
 import {assetPath} from './markdown';
@@ -31,7 +34,7 @@ interface Props {noteOnly?:boolean;onAnnotation?:(id:string)=>void; id?:string;o
 export function CardEditor(props:Props) { return <EditableCard key={(props.id??props.path)+':'+props.path.split('/').slice(0,-1).join('/')} {...props}/>; }
 function EditableCard({noteOnly=false,onAnnotation,onTitleDone,afterTitle,path,body,onEdit,autofocus=false,focusPoint,zoom=1,canvas=false}:Props) {
   const context=useContext(ViewBlockContext),settings=context?.snapshot.preferences?.editor??DEFAULT_EDITOR_SETTINGS;
-  const links=useDocumentLinks(path),bindings=useRef(context?.snapshot.preferences?.keybindings);bindings.current=context?.snapshot.preferences?.keybindings;
+  const bindings=useRef(context?.snapshot.preferences?.keybindings);bindings.current=context?.snapshot.preferences?.keybindings;
   const parsed=annotationView(body),footer=useRef(parsed.footer);footer.current=parsed.footer;
   const content=parsed.content,blocked=!!parsed.error||unsupported(content);const initial=(text:string)=>markdownSource(noteOnly?text:withCardTitle(text));
   const [initialContent]=useState(()=>initial(content));
@@ -41,16 +44,48 @@ function EditableCard({noteOnly=false,onAnnotation,onTitleDone,afterTitle,path,b
   const editor=useEditor({
     extensions:configuredExtensions,
     content:initialContent,contentType:'markdown',editable:!blocked,
-    editorProps:{attributes:{'aria-label':ui.editor.cardContent,spellcheck:'true'},handlePaste:(_view,event)=>{
+    editorProps:{attributes:{'aria-label':ui.editor.cardContent,spellcheck:'true'},handlePaste:(view,event,slice)=>{
+      const {$from,$to}=view.state.selection;
+      if(!noteOnly&&$from.depth===1&&$from.index(0)===0&&$from.sameParent($to)&&$from.parent.type.name==='heading'){
+        const text=slice.content.textBetween(0,slice.content.size,' ',node=>node.attrs.latex??node.attrs.alt??'')||event.clipboardData?.getData('text/plain');
+        if(text){event.preventDefault();view.dispatch(view.state.tr.insertText(text.replace(/[\r\n]+/g,' ')));return true;}
+      }
+      const source=!noteOnly&&pastedBlocks(context?.snapshot.root??'',path,event.clipboardData);
+      if(source&&editor?.markdown){
+        const doc=view.state.schema.nodeFromJSON(editor.markdown.parse(source)),selection=view.state.selection;
+        const tr=view.state.tr;
+        if(selection instanceof NodeSelection&&imageLayout(selection.node))tr.insert(selection.to,doc.content);
+        else tr.replaceSelection(new Slice(doc.content,0,0));
+        event.preventDefault();view.dispatch(tr.scrollIntoView());return true;
+      }
       const files=imageFiles(event.clipboardData);if(!files.length)return false;event.preventDefault();imageHandler.current(files);return true;
     },handleDrop:(view,event)=>{
       const files=imageFiles(event.dataTransfer);if(!files.length)return false;event.preventDefault();imageHandler.current(files,view.posAtCoords({left:event.clientX,top:event.clientY})?.pos);return true;
     },handleDOMEvents:{copy:(view,event)=>{
-      const selection=view.state.selection;if(!(selection instanceof NodeSelection)||!imageLayout(selection.node))return false;
+      const {selection,doc}=view.state;
+      if(!noteOnly&&!selection.empty&&event.clipboardData&&editor?.markdown){
+        const blocks=editorBlocks(doc).filter(b=>selection.from<=b.from+(b.item?2:1)&&selection.to>=b.to-(b.item?2:1));
+        const first=blocks[0],last=blocks.at(-1);
+        if(first&&last&&selection.from>=first.from&&selection.to<=last.to){
+          const fragment=extractEditorBlocks(doc.toJSON(),blocks.map(b=>b.path));
+          if(fragment){
+            copyBlocks(context?.snapshot.root??'',path,editor.markdown.serialize(fragment.content),event.clipboardData,view.serializeForClipboard(selection.content()).dom.innerHTML);
+            event.preventDefault();return true;
+          }
+        }
+      }
+      if(!(selection instanceof NodeSelection)||!imageLayout(selection.node))return false;
       const item=imageLayout(selection.node);if(item?.kind!=='single')return false;
       const source=assetPath(path,item.src);if(!source)return false;event.preventDefault();void copyImage(source,item.crop,parseFloat(item.width)).catch(error=>setImageError(String(error)));return true;
     }}},
     onUpdate:({editor}) => onEdit(cardMarkdown(editor)+footer.current,actionLabel.current),
+  });
+  const links=useDocumentLinks(path,(link,after)=>{
+    if(editor&&!editor.isDestroyed&&editor.view.dom.contains(link)){
+      const {state,view}=editor,at=view.posAtDOM(link,after?link.childNodes.length:0);
+      view.dispatch(state.tr.setSelection(TextSelection.create(state.doc,at)).removeStoredMark(state.schema.marks.link));
+      view.focus();
+    }
   });
   // Map the insertion bookmark through edits made while a file is being imported.
   async function insertImages(files:File[],position?:number){

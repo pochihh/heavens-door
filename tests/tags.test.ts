@@ -156,3 +156,11 @@ test('readable property references survive card and whiteboard renames, undo and
   w.close();w=await Workspace.open(root,join(dir,'new-cache'));assert.equal(w.queryCards({backlinksTo:target})[0]?.path,'Renamed board/A.md');assert.equal(w.cardProperties('Renamed board/A.md').properties['project/Board'],'Renamed board/Renamed board.whiteboard');
   assert.throws(()=>validateTagValue(tag.fields[0],'../outside.md'),/Invalid value/);
 });
+
+test('a tag created with Status keeps independent order, colors and legacy workflow membership',async t=>{
+ const dir=await fs.mkdtemp(join(tmpdir(),'heavens-status-')),root=join(dir,'notes');await fs.mkdir(root);const w=await Workspace.open(root,join(dir,'cache'));
+ t.after(async()=>{w.close();await fs.rm(dir,{recursive:true,force:true});});
+ const field={key:'Status',type:'status' as const,options:['Done','Todo','Review'],statusGroups:{todo:['Todo'],inProgress:['Review'],done:['Done']},statusColors:{Review:'#abce12'},default:'Done'};
+ await w.createTag('example',[field]);await w.scan();const saved=w.snapshot().tags!.find(t=>t.tag==='example')!.fields[0];assert.deepEqual(fieldOptions(saved),field.options);assert.deepEqual(saved.statusColors,field.statusColors);
+ for(const bad of [{...field,options:['Done']},{...field,statusColors:{Review:'red'}},{...field,statusColors:{Missing:'#abce12'}}])assert.throws(()=>validateFields([bad]));
+});

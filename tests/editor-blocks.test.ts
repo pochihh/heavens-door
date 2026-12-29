@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {moveEditorBlock,moveEditorBlocks,editorBlocks,selectedEditorBlocks} from '../src/renderer/editor-blocks';
+import {editorDropPosition,moveEditorBlock,moveEditorBlocks,editorBlocks,selectedEditorBlocks} from '../src/renderer/editor-blocks';
 import type {JSONContent} from '@tiptap/core';
 const p=(text:string):JSONContent=>({type:'paragraph',content:[{type:'text',text}]}),item=(text:string,children?:JSONContent):JSONContent=>({type:'listItem',content:[p(text),...children?[children]:[]]}),list=(...items:JSONContent[]):JSONContent=>({type:'bulletList',content:items});
 const doc:JSONContent={type:'doc',content:[{type:'heading',attrs:{level:1},content:[{type:'text',text:'Title'}]},list(item('Parent',list(item('Child'))),item('Sibling'),item('Last')),p('End')]};
@@ -85,4 +85,19 @@ test('Turn into converts the whole selection atomically, including nested lists 
 test('code blocks can turn back into text or a list without losing their literal contents',async()=>{
  const {changeEditorBlock}=await import('../src/renderer/editor-blocks'),code:JSONContent={type:'doc',content:[doc.content![0],{type:'codeBlock',attrs:{language:'cpp'},content:[{type:'text',text:'int value = 3;\nreturn value;'}]}]};
  for(const kind of ['paragraph','bulletList']){const next=changeEditorBlock(code,[1],kind)!;assert.ok(next);const content=kind==='paragraph'?next.content![1]:next.content![1].content![0].content![0];assert.equal(content.content![0].text,'int value = 3;\nreturn value;');}
+});
+
+test('drop lines follow visible rows across list boundaries at different zoom levels',()=>{
+ for(const scale of [.5,1,2]){
+  const row=(path:number[],top:number,bottom:number)=>({target:{path,item:path.length>1,depth:0},r:{left:10,top:top*scale,bottom:bottom*scale,width:180*scale} as DOMRect});
+  const rows=[row([1],0,20),row([2,0],30,50),row([2,1],50,70),row([3],80,100)];
+  const pick=(y:number,depth:number)=>editorDropPosition(rows,y*scale,depth,scale)!;
+  assert.equal(pick(20,0).top,20*scale);
+  assert.deepEqual(pick(50,0).target.path,[2,1]);
+  assert.equal(pick(50,0).nest,false);
+  assert.deepEqual(pick(50,1).target.path,[2,0]);
+  assert.equal(pick(50,1).nest,true);
+  assert.equal(pick(50,1).left,10+24*scale);
+  assert.equal(pick(80,0).top,80*scale);
+ }
 });

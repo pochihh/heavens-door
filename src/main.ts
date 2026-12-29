@@ -1,3 +1,4 @@
+import {Plugins} from './core/plugins';
 import {cssSnippets,importCssSnippets,snippetsFolder} from './core/css-snippets';
 import regularWindowsPng from '../build/icon-windows.png';
 import regularLinuxPng from '../build/icon-linux.png';
@@ -175,9 +176,9 @@ function prepareAction(d:Desktop,action:WindowAction) {
 function focused(){const win=BrowserWindow.getFocusedWindow();return win?desktops.get(win.id):undefined;}
 async function createWindow(folder?:string){
   const win=new BrowserWindow({
-    width:1440,height:940,minWidth:760,minHeight:500,icon:logoPath||(app.isPackaged?join(process.resourcesPath,'icon.png'):join(app.getAppPath(),TEST_BUILD?'build/test-icon.png':'build/icon.png')),backgroundColor:'#f3f3f3',title:ui.common.appName,
+    width:1440,height:940,minWidth:760,minHeight:500,icon:logoPath||(app.isPackaged?join(process.resourcesPath,'icon.png'):join(app.getAppPath(),TEST_BUILD?'build/test-icon.png':'build/icon.png')),backgroundColor:'#2e3236',title:ui.common.appName,
     titleBarStyle:'hidden',trafficLightPosition:{x:8,y:13},
-    ...(process.platform!=='darwin'?{titleBarOverlay:{color:'#f3f3f3',symbolColor:'#555555',height:42}}:{}),
+    ...(process.platform!=='darwin'?{titleBarOverlay:{color:'#2e3236',symbolColor:'#dadada',height:42}}:{}),
     webPreferences:{preload:join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true},
   });
   const d:Desktop={window:win,closing:false,action:null};desktops.set(win.id,d);
@@ -232,9 +233,42 @@ void app.whenReady().then(async()=>{
     return {hardwareAcceleration:gpuReady?app.isHardwareAccelerationEnabled():null,features:gpuReady?{...app.getGPUFeatureStatus()}:null,electron:process.versions.electron,chromium:process.versions.chrome};
   });
   const snippetsChanged=(host:Host)=>{for(const d of desktops.values())if(d.host===host&&!d.window.isDestroyed())d.window.webContents.send('workspace:css-snippets-change');};
+  const pluginHosts=new Map<Host,Plugins>();
+  ipcMain.handle('workspace:plugins',async(event,root:unknown,request:import('./shared').PluginRequest)=>{
+    const d=trusted(event),host=d.host;
+    if(!host||host.root!==root||!request)throw Error(ui.plugins.unavailable);
+    let plugins=pluginHosts.get(host);
+    if(!plugins){plugins=new Plugins(join(app.getPath('userData'),'plugins',host.key),host.root);pluginHosts.set(host,plugins);}
+    let message:string|undefined;
+    switch(request.action){
+      case 'list':break;
+      case 'install':{
+        const chosen=await dialog.showOpenDialog(d.window,{title:ui.plugins.install,properties:['openDirectory']});
+        if(!chosen.canceled&&d.host===host)plugins.install(chosen.filePaths[0]);
+        break;
+      }
+      case 'enable':case 'disable':case 'remove':plugins.change(request.id,request.action);break;
+      case 'run':{
+        const plugin=plugins.list().find(p=>p.id===request.id&&p.enabled),command=plugin?.commands.find(c=>c.id===request.command);
+        if(!plugin||!command)throw Error(ui.plugins.invalid);
+        const result=await dialog.showMessageBox(d.window,{type:'question',message:ui.plugins.runTitle(plugin.name,command.title),detail:ui.plugins.runDetails(host.root),buttons:[ui.common.cancel,ui.plugins.run],defaultId:0,cancelId:0});
+        if(result.response===0)break;
+        if(d.host!==host||[...desktops.values()].some(w=>w!==d&&w.host===host))throw Error(ui.plugins.unavailable);
+        message=await plugins.run(plugin.id,command.id);
+        break;
+      }
+      default:throw Error(ui.plugins.invalid);
+    }
+    return {plugins:plugins.list(),message};
+  });
   ipcMain.handle('workspace:css-snippets',async(event,refresh:unknown)=>{const d=trusted(event);if(!d.host)throw Error('Open a workspace.');if(refresh!==undefined&&typeof refresh!=='boolean')throw Error('Invalid refresh request.');const result=await cssSnippets(d.host.root);if(refresh)snippetsChanged(d.host);return result;});
   ipcMain.handle('workspace:import-css-snippets',async event=>{const d=trusted(event);if(!d.host)throw Error('Open a workspace.');const host=d.host,chosen=await dialog.showOpenDialog(d.window,{title:'Import CSS snippets',defaultPath:host.root,properties:['openFile','multiSelections'],filters:[{name:'CSS',extensions:['css']}]});if(chosen.canceled)return;await importCssSnippets(host.root,chosen.filePaths);snippetsChanged(host);});
   ipcMain.handle('workspace:reveal-css-snippets',async event=>{const d=trusted(event);if(!d.host)throw Error('Open a workspace.');const error=await shell.openPath(await snippetsFolder(d.host.root,true));if(error)throw Error(error);});
+  ipcMain.handle('window:theme',(event,theme:unknown)=>{
+    const d=trusted(event);if(theme!=='light'&&theme!=='dark')throw new Error(ui.settings.invalidSettings);
+    const color=theme==='dark'?'#2e3236':'#ebecf0';d.window.setBackgroundColor(color);
+    if(process.platform!=='darwin')d.window.setTitleBarOverlay({color,symbolColor:theme==='dark'?'#dadada':'#555555',height:42});
+  });
   ipcMain.handle('workspace:list',(event,refresh:unknown)=>{trusted(event);if(refresh!==undefined&&typeof refresh!=='boolean')throw new Error(ui.errors.invalidWorkspaceRegistry);return registry.list(refresh===true);});
   ipcMain.handle('workspace:reorder',(event,roots:unknown)=>{trusted(event);if(!Array.isArray(roots)||roots.some(root=>typeof root!=='string'))throw new Error(ui.errors.invalidWorkspaceRegistry);return registry.reorder(roots);});
   ipcMain.handle('workspace:rename',async(event,root:unknown,name:unknown)=>{
@@ -354,7 +388,7 @@ void app.whenReady().then(async()=>{
     // ponytail: block cross-window history switches until a shared draft-flush barrier exists.
     if(['restore','applyCheckpoint'].includes(request.kind)&&[...desktops.values()].filter(w=>w.host===d.host).length>1)throw new Error(ui.errors.historyOtherWindows);
     const result=await d.host.call(request);
-    if(['importReading','readingProgress','saveReadingFeeds','createSlipboxCard','fileOperation','moveSelection','extractCardBlocks','transfer','placeCard','ensureFolder','createEntry','createFromTemplate','createTemplate','openJournal','trashCard','restoreTrash','create','createFolder','saveCard','saveBoard','setFill','moveViewCard','setViewProperty','write','restore','applyCheckpoint','preferences','checkpoint','migrateRoot'].includes(request.kind))broadcast(d.host,request.kind==='preferences'&&request.compact===true?d.window.id:undefined);
+    if(['importReading','readingProgress','saveReadingFeeds','createSlipboxCard','fileOperation','moveSelection','transferBlocks','createTag','saveTag','extractCardBlocks','transfer','placeCard','ensureFolder','createEntry','createFromTemplate','createTemplate','openJournal','trashCard','restoreTrash','create','createFolder','openLayout','saveCard','saveBoard','setFill','moveViewCard','setViewProperty','write','restore','applyCheckpoint','preferences','checkpoint','migrateRoot'].includes(request.kind))broadcast(d.host,request.kind==='preferences'&&request.compact===true?d.window.id:undefined);
     return result;
   });
   ipcMain.handle('workspace:current',async event=>{const d=trusted(event),opening=d.opening;try{if(opening)await opening;return await snapshot(d);}finally{d.opening=undefined;}});

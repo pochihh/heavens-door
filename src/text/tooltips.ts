@@ -17,7 +17,7 @@ export const tooltips = {
     showStyle:'Style the selection',
   },
   style:{arrowheads:{arrow:'Open arrow',triangle:'Filled triangle','triangle-outline':'Outlined triangle'},sourceArrow:'Arrow at the start of the edge',targetArrow:'Arrow at the end of the edge',theme:'Use the theme color',custom:'Choose a custom color',showMentions:'Show links mentioned in card content; source notes stay unchanged',
-    editPalette:'Customize this workspace’s color palette',addColor:'Add a palette color',removeColor:'Remove this palette color',moveUp:'Move color earlier',moveDown:'Move color later',resetPalette:'Restore the default palette',savePalette:'Save palette for future selections',cancelPalette:'Discard palette changes',applyColor:'Apply custom color',width:(n:number)=>`Line width: ${n} px`,size:(n:number)=>`Label size: ${n} px`},
+    editPalette:'Customize this workspace’s color palette',addColor:'Add a palette color',removeColor:'Remove this palette color',reorderColor:(name:string)=>'Reorder color '+name,resetPalette:'Restore the default palette',width:(n:number)=>`Line width: ${n} px`,size:(n:number)=>`Label size: ${n} px`},
   whiteboard: {
     navigationDevice: {
       auto: 'Navigation device: Auto',
@@ -25,6 +25,7 @@ export const tooltips = {
       trackpad: 'Navigation device: Trackpad',
     },
     dragCard: "Drag card",
+    bookshelfActions:"Bookshelf actions",
     whiteboardActions: "Whiteboard actions",
     cardActions: "Card actions",
     expandCard: "Expand card",
@@ -126,7 +127,7 @@ export const tooltips = {
     placeReference: "Add a reference to this card on another whiteboard",
   },
   tags: {
-    editProperty:'Rename property · Drag to reorder · Alt+↑ / Alt+↓',configureProperty:'Property settings',openReference:'Open reference',saveProperty:'Save property',addField:'Add an existing property or create a new one',toggleProperties:'Show or hide tag properties',expandProperties:'Expand properties',collapseProperties:'Collapse properties',reorderTags:'Drag to reorder · Alt+← / Alt+→',
+    editProperty:'Rename property · Drag to reorder · Alt+↑ / Alt+↓',configureProperty:'Property settings',openReference:'Open reference',addField:'Add an existing property or create a new one',toggleProperties:'Show or hide tag properties',expandProperties:'Expand properties',collapseProperties:'Collapse properties',reorderTags:'Drag to reorder · Alt+← / Alt+→',
     previousMonth:'Previous month',nextMonth:'Next month',
     dateRange:'Set an end date',dateTime:'Include a time',statusGroups:'Options grouped by progress; one per line',actions:'Tag actions',reorder:'Drag to reorder · Alt+↑ / Alt+↓',
     parent:'Open parent tag · Drag to reorder · Alt+← / Alt+→',inherit:'Add parent tags. Inherited properties keep their original namespace; the first parent takes priority.',

@@ -1,11 +1,12 @@
 import {updateEditorContent} from './editor-content';
+import {copyBlocks} from './block-clipboard';
 import {cardMarkdown} from './editor-schema';
 import {clearDocumentDrop,clearDocumentNavigation,previewDocumentDrop,dropDocumentAt,type DocumentDrag} from './card-drop';
 import {readingText} from '../text/reading';
 import {featureEnabled} from '../features';
 import {trackEditorOverlay} from './editor-overlay';
 import {EditorSymbols} from './EditorSymbols';
-import {imageHtml} from './image-layout';
+import {imageHtml,imageLayout} from './image-layout';
 import {useContext,useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {Editor,JSONContent} from '@tiptap/core';
@@ -21,7 +22,7 @@ import {PropertyPopover} from './PropertyValue';
 import {Color} from './StyleView';
 import {ViewBlockContext,defaultViewSource} from './ViewBlock';
 import {createDragPhantom} from './sortable';
-import {editorDropBoundaries,editorBlocks,selectedEditorBlocks,moveEditorBlock,moveEditorBlocks,changeEditorBlocks,extractEditorBlocks,type EditorBlock} from './editor-blocks';
+import {editorDropPosition,positionDropMarker,editorBlocks,selectedEditorBlocks,moveEditorBlock,moveEditorBlocks,changeEditorBlocks,mergePrevious,extractEditorBlocks,type EditorBlock} from './editor-blocks';
 
 type Action=(label:string,apply:()=>void)=>void;
 export function EditorControls({sourceBody,footer='',onAnnotate,editor,path,onImage,action,zoom=1,canvas=false}:{sourceBody?:string;footer?:string;onAnnotate?:()=>void;editor:Editor;path:string;onImage:()=>void;action:Action;zoom?:number;canvas?:boolean}){
@@ -81,13 +82,17 @@ export function EditorControls({sourceBody,footer='',onAnnotate,editor,path,onIm
     const before=editor.state.doc,paths=selectedEditorBlocks(before,editor.state.selection,block).map(b=>b.path);
     const change=(kind:string)=>{if(!editor.state.doc.eq(before))return;const next=changeEditorBlocks(editor.getJSON(),paths,kind);if(next){try{editor.schema.nodeFromJSON(next).check();action(kind==='delete'?'Delete block':kind==='duplicate'?'Duplicate block':'Turn into',()=>{updateEditorContent(editor,next);});}catch{/* Complex structures keep their source. */}}};
     const kinds=selectedEditorBlocks(before,editor.state.selection,block).map(b=>{const n=before.nodeAt(b.from)!;return b.item?before.resolve(b.from).parent.type.name:n.type.name==='heading'?'heading'+n.attrs.level:n.type.name;}),currentKind=kinds.every(k=>k===kinds[0])?kinds[0]:undefined;
-    const node=editor.state.doc.nodeAt(block.from),convertible=node&&(['paragraph','heading','codeBlock'].includes(node.type.name)||block.item);
-    setMenu({anchor,x:r.left,y:r.bottom,label:ui.editorTools.blockOptions,actions:[{label:ui.editorTools.duplicateBlock,icon:'copy',run:()=>change('duplicate')},{label:ui.editorTools.deleteBlock,icon:'trash',danger:true,run:()=>change('delete')},...(convertible?[{label:ui.editorTools.turnInto,icon:'format' as const,submenu:[['paragraph','Text'],['heading1','Heading 1'],['heading2','Heading 2'],['heading3','Heading 3'],['bulletList','Bullet list'],['orderedList','Numbered list'],['taskList','Checklist'],['codeBlock','Code block']].map(([kind,label])=>({label,checked:currentKind===kind,checkType:'radio' as const,run:()=>change(kind)}))}]:[]),{label:ui.editor.moveUp,icon:'up',separatorBefore:true,run:()=>move('up')},{label:ui.editor.moveDown,icon:'arrowDown',run:()=>move('down')},...block.item?[{label:ui.editor.indent,icon:'forward' as const,run:()=>move('indent')},{label:ui.editor.outdent,icon:'back' as const,run:()=>move('outdent')}]:[],{label:ui.editorTools.symbolsAndEmoji,icon:'text',run:()=>setPopup({kind:'symbols',anchor})}]});
+    const convertible=kinds.every(kind=>kind.startsWith('heading')||['paragraph','codeBlock','mathBlock','blockquote','taskList','bulletList','orderedList'].includes(kind));
+    const merged=paths.length===1?mergePrevious(editor.getJSON(),block.path):null;
+    setMenu({anchor,x:r.left,y:r.bottom,label:ui.editorTools.blockOptions,actions:[...(merged?[{label:ui.editorTools.merge,icon:'inherits' as const,run:()=>{if(editor.state.doc.eq(before))apply(merged);}}]:[]),{label:ui.editorTools.copyBlocks,icon:'copy',run:()=>{const selected=extractEditorBlocks(before.toJSON(),paths);if(selected)return copyBlocks(context?.snapshot.root??'',path,editor.markdown!.serialize(selected.content));}},{label:ui.editorTools.duplicateBlock,icon:'copy',run:()=>change('duplicate')},{label:ui.editorTools.deleteBlock,icon:'trash',danger:true,run:()=>change('delete')},...(convertible?[{label:ui.editorTools.turnInto,icon:'format' as const,submenu:[['paragraph','Text'],['heading1','Heading 1'],['heading2','Heading 2'],['heading3','Heading 3'],['heading4','Heading 4'],['heading5','Heading 5'],['heading6','Heading 6'],['bulletList','Bullet list'],['orderedList','Numbered list'],['taskList','Checklist'],['blockquote',tooltips.editor.quote],['codeBlock','Code block'],['mathBlock',ui.math.title]].map(([kind,label])=>({label,checked:currentKind===kind,checkType:'radio' as const,run:()=>{if(kind!==currentKind)change(kind);}}))}]:[]),{label:ui.editor.moveUp,icon:'up',separatorBefore:true,run:()=>move('up')},{label:ui.editor.moveDown,icon:'arrowDown',run:()=>move('down')},...block.item?[{label:ui.editor.indent,icon:'forward' as const,run:()=>move('indent')},{label:ui.editor.outdent,icon:'back' as const,run:()=>move('outdent')}]:[],{label:ui.editorTools.symbolsAndEmoji,icon:'text',run:()=>setPopup({kind:'symbols',anchor})}]});
   }
   const selection=editor.state.selection,selectedText=!selection.empty&&!(selection instanceof NodeSelection),range={from:selection.from,to:selection.to};
   const format=(apply:()=>void)=>{editor.commands.setTextSelection(range);action(ui.editor.formatting,apply);};
   const addAbove=useRef(false);
-  const add=(node:JSONContent)=>{setMenu(null);const position=block?(addAbove.current?block.from:block.to):editor.state.doc.content.size;action(ui.editor.addBlock,()=>editor.chain().focus().insertContentAt(position,node).run());};
+  const add=(node:JSONContent)=>{setMenu(null);const position=block?(addAbove.current?block.from:block.to):editor.state.doc.content.size;action(ui.editor.addBlock,()=>{
+    if(node.type==='mathBlock'&&!block?.item)editor.chain().insertContentAt(position,node).setNodeSelection(position).run();
+    else editor.chain().focus().insertContentAt(position,node).run();
+  });};
   return createPortal(<>
     {block&&<div ref={controls} className="editor-block-controls" contentEditable={false}>
       <Tool hidden={canvas} icon="plus" label={ui.editor.addBlock} onClick={e=>{addAbove.current=e.altKey;const r=e.currentTarget.getBoundingClientRect();setMenu({anchor:e.currentTarget,x:r.left,y:r.bottom,label:ui.editor.addBlock,actions:[
@@ -115,7 +120,10 @@ export function EditorControls({sourceBody,footer='',onAnnotate,editor,path,onIm
         if(!allItems)before.forEach((node,from,index)=>{if(index)targets.push({path:[index],from,to:from+node.nodeSize,depth:0,item:false});});
         const info=context?.snapshot.cards.find(card=>card.path===path),id=crypto.randomUUID(),title=(sources.flatMap(block=>{const node=before.nodeAt(block.from);return node?.textBetween(0,node.content.size,'\n','\n').split('\n')??[];}).find(line=>line.trim())??'').trim().slice(0,80)||'Extracted blocks';
         const extracted=info&&!info.source?extractEditorBlocks(editor.getJSON(),paths,'card:'+id,title):null;
-        const exportDrag:DocumentDrag|undefined=extracted?{key:'blocks:'+id,path,blocks:{id,title,before:sourceBody??cardMarkdown(editor)+footer,body:cardMarkdown(editor,extracted.document)+footer,content:editor.markdown!.serialize(extracted.content)}}:undefined;
+        const detached=extracted&&extractEditorBlocks(editor.getJSON(),paths);
+        const picture=sources.length===1?imageLayout(before.nodeAt(sources[0].from)!):null;
+        const fragment=detached?{before:sourceBody??cardMarkdown(editor)+footer,body:cardMarkdown(editor,detached.document)+footer,content:editor.markdown!.serialize(detached.content)}:undefined;
+        const exportDrag:DocumentDrag|undefined=extracted?{key:'blocks:'+id,path,fragment:fragment&&picture?.kind==='single'?{...fragment,content:imageHtml(picture),imageWidth:picture.width.endsWith('px')?parseFloat(picture.width):rect.width/zoom||340}:fragment,blocks:{id,title,before:sourceBody??cardMarkdown(editor)+footer,body:cardMarkdown(editor,extracted.document)+footer,content:editor.markdown!.serialize(extracted.content)}}:undefined;
         let exportReady=false;
         let phantom:HTMLElement|null=null,marker:HTMLElement|null=null,choice:{target:EditorBlock;edge:'before'|'after';nest:boolean}|null=null,active=false,frame=0,lastPointer:PointerEvent|null=null;
         const transformed=new Set<HTMLElement>();
@@ -134,29 +142,27 @@ export function EditorControls({sourceBody,footer='',onAnnotate,editor,path,onIm
           const eligible=targets.filter(b=>!paths.some(path=>path.length<=b.path.length&&path.every((v,i)=>v===b.path[i])));
           // Use real block boundaries, never the animated phantom or displaced preview.
           // Horizontal movement selects hierarchy depth; staying in the gutter keeps siblings.
-          const depth=Math.max(0,Math.min(...sources.map(b=>b.depth))+Math.round((e.clientX-startX)/(24*zoom)));
-          const candidates=editorDropBoundaries(eligible.flatMap(target=>{const r=domFor(target)?.getBoundingClientRect();return r?[{target,r}]:[];}),depth);
-          candidates.sort((a,b)=>Math.abs(e.clientY-a.y)+Math.abs(a.target.depth-depth)*12-Math.abs(e.clientY-b.y)-Math.abs(b.target.depth-depth)*12);
-          const candidate=candidates[0];if(!candidate)return;
-          let target=candidate.target,r=candidate.r;
-          while(allItems&&target.item&&target.depth>depth){const parent=eligible.find(b=>b.path.length===target.path.length-2&&b.path.every((v,i)=>v===target.path[i]));if(!parent)break;target=parent;r=domFor(target)!.getBoundingClientRect();}
-          const edge=candidate.edge,nest=allItems&&target.item&&depth>target.depth&&edge==='after';
+          const depth=allItems?Math.max(0,Math.min(...sources.map(b=>b.depth))+Math.round((e.clientX-startX)/(24*zoom))):0;
+          const candidate=editorDropPosition(eligible.flatMap(target=>{const r=domFor(target)?.getBoundingClientRect();return r?[{target,r}]:[];}),e.clientY,depth,zoom);
+          if(!candidate)return;
+          const {target,edge,nest}=candidate;
           if(!moveEditorBlocks(editor.getJSON(),paths,target.path,edge,nest))return;
-          choice={target,edge,nest};marker!.hidden=false;Object.assign(marker!.style,{left:r.left+(nest?24:0)+'px',top:(target===candidate.target&&!nest?candidate.y:edge==='before'?r.top:r.bottom)+'px',width:Math.max(30,r.width-(nest?24:0))+'px'});
+          choice={target,edge,nest};positionDropMarker(marker!,candidate);
           // Preview displacement without rearranging ProseMirror's managed DOM.
           if(!nest&&sources.every(b=>b.path.length===target.path.length&&b.path.slice(0,-1).every((v,i)=>v===target.path[i]))){
             const first=Math.min(...sources.map(b=>b.path.at(-1)!)),last=Math.max(...sources.map(b=>b.path.at(-1)!)),to=target.path.at(-1)!+(edge==='after'?1:0);
             for(const b of blocks){if(b.path.length!==block.path.length||!b.path.slice(0,-1).every((v,i)=>v===block.path[i]))continue;const index=b.path.at(-1)!,el=domFor(b);if(el&&((to>last&&index>last&&index<to)||(to<first&&index>=to&&index<first))){el.style.transform=`translateY(${to>last?-rect.height/zoom:rect.height/zoom}px)`;el.style.transition='transform 150ms';transformed.add(el);}}
           }
         };
-        const autoScroll=()=>{if(!active)return;const scroll=editor.view.dom.closest('.editor-body');if(scroll&&lastPointer){const clip=scroll.getBoundingClientRect(),before=scroll.scrollTop;if(lastPointer.clientY<clip.top+28)scroll.scrollTop-=8;else if(lastPointer.clientY>clip.bottom-28)scroll.scrollTop+=8;if(before!==scroll.scrollTop)movePointer(lastPointer);}if(active)frame=requestAnimationFrame(autoScroll);};
-        const finish=(save:boolean)=>{cancelAnimationFrame(frame);document.removeEventListener('pointermove',movePointer);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',abort);document.removeEventListener('keydown',key,true);window.removeEventListener('blur',abort);reset();elements.forEach(el=>el.style.removeProperty('opacity'));phantom?.remove();marker?.remove();document.body.classList.remove('list-dragging');dragging.current=false;cancel.current=()=>{};if(active){const suppress=(event:MouseEvent)=>{event.preventDefault();event.stopPropagation();};document.addEventListener('click',suppress,{capture:true,once:true});setTimeout(()=>document.removeEventListener('click',suppress,true),0);}active=false;if(save&&exportReady&&exportDrag&&lastPointer&&editor.state.doc.eq(before))dropDocumentAt(exportDrag,lastPointer.clientX,lastPointer.clientY,editor.view.dom.closest<HTMLElement>('.board-placement')??undefined);else if(save&&choice&&editor.state.doc.eq(before))apply(moveEditorBlocks(editor.getJSON(),paths,choice.target.path,choice.edge,choice.nest));clearDocumentDrop();clearDocumentNavigation();};
+        const autoScroll=()=>{if(!active)return;const scroll=editor.view.dom.closest('.editor-body');if(scroll&&lastPointer&&!exportReady){const clip=scroll.getBoundingClientRect(),before=scroll.scrollTop;if(lastPointer.clientY<clip.top+28)scroll.scrollTop-=8;else if(lastPointer.clientY>clip.bottom-28)scroll.scrollTop+=8;if(before!==scroll.scrollTop)movePointer(lastPointer);}if(active)frame=requestAnimationFrame(autoScroll);};
+        const finish=(save:boolean)=>{cancelAnimationFrame(frame);document.removeEventListener('pointermove',movePointer);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',abort);document.removeEventListener('keydown',key,true);window.removeEventListener('blur',abort);reset();elements.forEach(el=>el.style.removeProperty('opacity'));phantom?.remove();marker?.remove();document.body.classList.remove('list-dragging');dragging.current=false;cancel.current=()=>{};if(active){const suppress=(event:MouseEvent)=>{event.preventDefault();event.stopPropagation();};document.addEventListener('click',suppress,{capture:true,once:true});setTimeout(()=>document.removeEventListener('click',suppress,true),0);}active=false;if(save&&exportReady&&exportDrag&&lastPointer&&editor.state.doc.eq(before))dropDocumentAt({...exportDrag,copy:lastPointer.altKey},lastPointer.clientX,lastPointer.clientY,editor.view.dom.closest<HTMLElement>('.board-placement')??undefined);else if(save&&choice&&editor.state.doc.eq(before))apply(moveEditorBlocks(editor.getJSON(),paths,choice.target.path,choice.edge,choice.nest));clearDocumentDrop();clearDocumentNavigation();};
         const up=(e:PointerEvent)=>{if(e.pointerId===pointer){if(active)movePointer(e);finish(true);}},abort=()=>finish(false),key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();abort();}};
         cancel.current=abort;document.addEventListener('pointermove',movePointer);document.addEventListener('pointerup',up);document.addEventListener('pointercancel',abort);document.addEventListener('keydown',key,true);window.addEventListener('blur',abort);
       }}/>
     </div>}
     {selectedText&&(editor.isFocused||popup)&&<div ref={bubble} className="editor-selection-tools" role="toolbar" aria-label={ui.editor.formatting} onPointerDown={e=>e.preventDefault()}>
       {onAnnotate&&<Tool icon="quote" label={readingText.annotateSelectedText} onClick={onAnnotate}/>}
+      {editor.isActive('code')&&<Tool icon="text" label={ui.editorTools.plain} onClick={()=>format(()=>editor.chain().focus().unsetCode().run())}/>}
       <Tool icon="bold" label={tooltips.editor.bold} aria-pressed={editor.isActive('bold')} onClick={()=>format(()=>editor.chain().focus().toggleBold().run())}/>
       <Tool icon="italic" label={tooltips.editor.italic} aria-pressed={editor.isActive('italic')} onClick={()=>format(()=>editor.chain().focus().toggleItalic().run())}/>
       <Tool icon="strike" label={ui.editorTools.strikethrough} aria-pressed={editor.isActive('strike')} onClick={()=>format(()=>editor.chain().focus().toggleStrike().run())}/>

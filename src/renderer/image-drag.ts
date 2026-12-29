@@ -1,10 +1,11 @@
 import type {Editor} from '@tiptap/core';
 import type {PointerEvent as ReactPointerEvent} from 'react';
+import {previewDocumentDrop,dropDocumentAt,clearDocumentDrop,clearDocumentNavigation,type DocumentDrag} from './card-drop';
 import {createDragPhantom,animateReorder} from './sortable';
 import {overlayContainer} from './Overlays';
 import {imageLayout,imageHtml,row,rowPicture,type ImageItem,type ImageLayout} from './image-layout';
 export function suppressDragClick(){const suppress=(e:MouseEvent)=>{e.preventDefault();e.stopPropagation();};document.addEventListener('click',suppress,{capture:true,once:true});setTimeout(()=>document.removeEventListener('click',suppress,true),0);}
-export function dragImage(event:ReactPointerEvent,editor:Editor,position:number,index:number){
+export function dragImage(event:ReactPointerEvent,editor:Editor,position:number,index:number,drag?:DocumentDrag){
   if(event.button!==0)return()=>{};event.preventDefault();event.stopPropagation();
   const original=editor.state.doc,node=original.nodeAt(position),layout=node&&imageLayout(node);if(!node||!layout)return()=>{};
   const item=layout.kind==='row'?layout.images[index]:layout,source=(event.currentTarget as HTMLElement).closest<HTMLElement>('[data-image-item]')!;
@@ -14,11 +15,16 @@ export function dragImage(event:ReactPointerEvent,editor:Editor,position:number,
   const remember=(el:HTMLElement)=>{if(!styles.has(el))styles.set(el,el.getAttribute('style'));};
   const resetPreview=()=>{animations.forEach(a=>a.cancel());animations.clear();slot?.remove();for(const [el,style] of styles){if(style===null)el.removeAttribute('style');else el.setAttribute('style',style);}styles.clear();preview?.classList.remove('image-row-drop');preview=null;};
   const layoutRect=(el:HTMLElement)=>{const r=el.getBoundingClientRect(),scale=el.offsetWidth?r.width/el.offsetWidth:1,transform=getComputedStyle(el).transform.match(/^matrix\((.+)\)$/)?.[1].split(',').map(Number);return new DOMRect(r.left-(transform?.[4]??0)*scale,r.top-(transform?.[5]??0)*scale,r.width,r.height);};
+  let external=false;
   const motion=(e:PointerEvent)=>{
     if(e.pointerId!==pointer)return;if(!phantom&&Math.hypot(e.clientX-startX,e.clientY-startY)<5)return;e.preventDefault();
     if(!editor.state.doc.eq(original)){finish(false);return;}
     if(!phantom){phantom=createDragPhantom(source,rect);phantom.style.background='transparent';marker=document.createElement('div');marker.className='editor-block-drop';overlayContainer(source).append(marker);source.style.opacity='.25';document.body.classList.add('list-dragging','image-dragging');}
     phantom.style.left=rect.left+e.clientX-startX+'px';phantom.style.top=rect.top+e.clientY-startY+'px';marker!.hidden=true;
+    if(drag){
+      external=previewDocumentDrop(drag,e.clientX,e.clientY);
+      if(external){resetPreview();choice=null;return;}
+    }
     // The entire image block accepts a row drop, including gaps and trailing space.
     const blocks=[...editor.view.dom.querySelectorAll<HTMLElement>('[data-image-position]')];
     const block=blocks.find(el=>{const r=el.getBoundingClientRect();return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;});
@@ -50,8 +56,13 @@ export function dragImage(event:ReactPointerEvent,editor:Editor,position:number,
     const area=editor.view.dom.getBoundingClientRect();if(e.clientX<area.left-30||e.clientX>area.right+30||e.clientY<area.top||e.clientY>area.bottom+40)return;
     editor.state.doc.forEach((n,pos,i)=>{if(!i)return;const el=editor.view.nodeDOM(pos) as HTMLElement|null,r=el?.getBoundingClientRect();if(!r||e.clientY<r.top-12||e.clientY>r.bottom+12)return;const after=e.clientY>(r.top+r.bottom)/2;choice={pos,index:0,join:false,after};Object.assign(marker!.style,{left:area.left+'px',top:(after?r.bottom:r.top)+'px',width:area.width+'px',height:'2px'});marker!.hidden=false;});
   };
-  const finish=(save:boolean)=>{
+  const finish=(save:boolean,release?:PointerEvent)=>{
     document.removeEventListener('pointermove',motion);document.removeEventListener('pointerup',up);document.removeEventListener('pointercancel',abort);document.removeEventListener('keydown',key,true);window.removeEventListener('blur',abort);resetPreview();source.style.removeProperty('opacity');phantom?.remove();marker?.remove();document.body.classList.remove('list-dragging','image-dragging');if(phantom)suppressDragClick();else if(save)editor.commands.setNodeSelection(position);
+    if(drag){
+      if(save&&phantom&&release&&editor.state.doc.eq(original)&&dropDocumentAt({...drag,copy:release.altKey},release.clientX,release.clientY))return;
+      clearDocumentDrop();clearDocumentNavigation();
+      if(external)return;
+    }
     if(!save||!choice||!editor.state.doc.eq(original))return;
     const target=original.nodeAt(choice.pos);if(!target)return;
     const html=(value:ImageLayout)=>editor.schema.nodes.htmlBlock.create({source:imageHtml(value)}),tr=editor.state.tr;
@@ -74,6 +85,6 @@ export function dragImage(event:ReactPointerEvent,editor:Editor,position:number,
     }
     editor.view.dispatch(tr);editor.commands.focus();
   };
-  const up=(e:PointerEvent)=>{if(e.pointerId===pointer)finish(true);},abort=()=>finish(false),key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();abort();}};
+  const up=(e:PointerEvent)=>{if(e.pointerId===pointer)finish(true,e);},abort=()=>finish(false),key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();abort();}};
   document.addEventListener('pointermove',motion,{passive:false});document.addEventListener('pointerup',up);document.addEventListener('pointercancel',abort);document.addEventListener('keydown',key,true);window.addEventListener('blur',abort);return abort;
 }

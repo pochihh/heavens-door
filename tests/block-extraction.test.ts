@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {promises as fs} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {insertTransferredBlocks} from '../src/block-insertion';
+import {withAnnotations} from '../src/reading';
 import {Workspace} from '../src/core/workspace';
 import {Session} from '../src/renderer/session';
 import {boardDropPosition} from '../src/board-drop';
@@ -54,4 +56,57 @@ test('extracted cards promote text and headings, and title structured blocks wit
   ['![Figure](figure.png)','Figure [1]','# Figure \\[1\\]\n\n![Figure](figure.png)']
  ];
  for(const [body,title,expected] of cases){const result=withExtractedTitle(body,title);assert.equal(result,expected);assert.ok(leadingTitle(result));}
+});
+
+test('blocks and standalone images transfer without duplicating files, even across folders',async t=>{
+ const w=await setup(t);await w.create('To','Destination',0,0);
+ const src=await w.card('From/Original.md'),dst=await w.card('To/Destination.md');
+ const fragment={before:src.body,body:'# Original\n\nAfter',content:'## Selected\n\n![Figure](image.png)'};
+ const transfer={from:src.path,to:dst.path,fragment,copy:false};
+ await assert.rejects(w.transferBlocks(transfer,src.revision,'stale'));
+ assert.equal((await w.card(src.path)).body,src.body);
+ const result=await w.transferBlocks(transfer,src.revision,dst.revision);
+ assert.equal(result.edits.length,2);assert.match((await w.card(dst.path)).body,/## Selected\n\n!\[Figure\]\(\.\.\/From\/image.png\)/);
+ const updated=await w.card(src.path),board=w.snapshot().boards.find(b=>b.folder==='To')!;
+ assert.equal(updated.body,fragment.body);
+ const image={before:updated.body,body:'# Original',content:'<div data-better-edit-image="filled" style="width: 340px;"><img src="image.png" /></div>',imageWidth:340};
+ await w.transferBlocks({from:src.path,to:board.path,fragment:image,copy:true,x:70,y:80},updated.revision,board.revision);
+ assert.equal((await w.card(src.path)).body,updated.body);
+ const next=w.snapshot().boards.find(b=>b.folder==='To')!,placement=next.cards.at(-1)!;
+ assert.equal(placement.object?.type,'image');
+ await w.transferBlocks({from:next.path,to:src.path,placement:placement.id,copy:false},next.revision,updated.revision);
+ assert.ok((await w.card(src.path)).body.includes(image.content));
+ assert.ok(!w.snapshot().boards.find(b=>b.folder==='To')!.cards.some(p=>p.id===placement.id));
+});
+
+test('cross-card drops preserve the target hierarchy and annotations, and reject stale positions before removing anything',async t=>{
+ const w=await setup(t);await w.create('To','Destination',0,0);
+ const src=await w.card('From/Original.md'),dst=await w.card('To/Destination.md');
+ const content='- [ ] Figure ![Figure](image.png)\n  - Caption';
+ await w.saveCard(src.path,'# Original\n\n'+content+'\n\nRetained',src.revision);
+ const body=withAnnotations('# Destination\n\nIntro\n\n- Parent\n  - Child\n- Sibling\n\nEnd',[{id:'one',kind:'note',text:'Keep this'}]);
+ await w.saveCard(dst.path,body,dst.revision);
+ const from=await w.card(src.path),to=await w.card(dst.path);
+ const insertion={index:2,count:5,depth:1,edge:'after' as const,nest:true,revision:to.revision};
+ const transfer={from:from.path,to:to.path,fragment:{before:from.body,content,body:'# Original\n\nRetained'},copy:false,insertion};
+ for(const bad of [{revision:'stale'},{depth:2},{count:6},{index:5},{edge:'before' as const}]){
+   await assert.rejects(w.transferBlocks({...transfer,insertion:{...insertion,...bad}},from.revision,to.revision));
+   assert.equal((await w.card(src.path)).body,from.body);assert.equal((await w.card(dst.path)).body,body);
+ }
+ const result=await w.transferBlocks(transfer,from.revision,to.revision);
+ assert.equal(result.edits.length,2);
+ assert.equal((await w.card(src.path)).body,transfer.fragment.body);
+ assert.equal((await w.card(dst.path)).body,body.replace('  - Child','  - Child\n    - [ ] Figure ![Figure](../From/image.png)\n      - Caption'));
+});
+
+test('card insertion respects blank lines, CRLF, math, ordered lists and empty cards',()=>{
+ const point={index:0,count:1,depth:0,edge:'after' as const,nest:false,revision:'r'};
+ const put=(text:string,changes:Partial<import('../src/shared').BlockInsertion>={})=>insertTransferredBlocks(text,'New',{...point,...changes},'Target.md');
+ assert.equal(put(''),'New');
+ assert.equal(put('# T\n\nIntro\n\n',{count:2,index:1,edge:'before'}),'# T\n\nIntro\n\nNew\n\n');
+ const blank='# T\n\nIntro\n\n\n\nEnd';
+ assert.equal(put(blank,{count:3,index:1}),'# T\n\nIntro\n\n\n\nNew\n\nEnd');
+ assert.equal(put(blank,{count:3,index:1,edge:'before'}),'# T\n\nIntro\n\nNew\n\n\n\nEnd');
+ assert.equal(put('# T\r\n\r\n$$\r\nx\r\n$$\r\n\r\nEnd',{count:2}),'# T\r\n\r\n$$\r\nx\r\n$$\r\n\r\nNew\r\n\r\nEnd');
+ assert.equal(put('10. Parent\n11. Sibling',{count:2,nest:true}),'10. Parent\n\n    New\n\n11. Sibling');
 });

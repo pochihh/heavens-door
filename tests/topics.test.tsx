@@ -168,7 +168,7 @@ test('canvas creation menu has one Text action and the navigation controls have 
  try{await act(async()=>root.render(<Harness/>));
   assert.equal(document.querySelector('.canvas-controls [aria-label="New text"],.canvas-controls [aria-label="Add image"]'),null);
   await act(async()=>document.querySelector('.canvas')!.dispatchEvent(new dom.window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:300,clientY:200})));
-  assert.deepEqual([...document.querySelectorAll('[role=menuitem]')].map(n=>n.textContent),['New card','New whiteboard','New text','Image or figure']);
+  assert.deepEqual([...document.querySelectorAll('[role=menuitem]')].map(n=>n.textContent),['New card','New whiteboard','New bookshelf','New text','New frame','Image or figure']);
   await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find(n=>n.textContent==='New text')!.click());
   assert.equal(saved.cards.length,2);assert.equal(saved.cards[1].object?.type,'text');assert.equal(saved.cards[1].object?.type==='text'&&saved.cards[1].object.shape,'none');assert.equal(saved.cards[1].x,560);assert.equal(saved.cards[1].y,320);assert.ok(document.querySelector('[aria-label="Edit whiteboard text"]'));
  }finally{await act(async()=>root.unmount());}
@@ -308,5 +308,31 @@ test('Escape commits Text and leftward growth as one real undoable file edit, wi
   await act(async()=>session.undo());assert.equal(await w.read(board.path),before);assert.equal(node.style.left,'400px','Undo restores the pre-edit geometry');
   await act(async()=>session.undo(true));assert.equal(await w.read(board.path),after);assert.equal(node.style.left,'300px');
   await act(async()=>key(canvas,' '));await act(async()=>{key(document.querySelector('textarea')!,'Escape');await session.run(async()=>{});});assert.equal(writes,1,'accepting unchanged text adds no write or history entry');assert.equal(session.undoHistory.past.length,1);
+ }finally{await act(async()=>root.unmount());}
+});
+
+test('Frame creation, title editing and four keyboard anchors round-trip through the board format',async()=>{
+ Object.assign(globalThis,{innerWidth:1000,innerHeight:800});
+ const {Whiteboard}=await import('../src/renderer/Board'),{readBoard,writeBoard}=await import('../src/core/format');
+ const original=fixture(),root=createRoot(document.getElementById('root')!);let saved=original;
+ function Harness(){const [board,setBoard]=useState(saved);return <Whiteboard board={board} cards={[]} initialCamera={{x:20,y:40,zoom:.5}} onSave={next=>{saved=next;setBoard(next);}} onOpen={()=>{}} onCreate={()=>{}}/>;}
+ try{await act(async()=>root.render(<Harness/>));
+  await act(async()=>document.querySelector('.canvas')!.dispatchEvent(new dom.window.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:80,clientY:80})));
+  await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find(n=>n.textContent==='New frame')!.click());
+  const input=document.querySelector<HTMLInputElement>('input.frame-title')!;assert.ok(input);
+  await act(async()=>{input.focus();input.value='My outline';input.blur();});
+  assert.deepEqual(saved.cards.slice(0,-1),original.cards);
+  assert.deepEqual(readBoard(original.path,writeBoard(saved)).cards.at(-1)?.object,{type:'frame',title:'My outline'});
+  const frame=saved.cards.at(-1)!;
+  const anchors=[...document.querySelectorAll('.edge-keyboard-anchor')];
+  assert.deepEqual(anchors.map(a=>[a.getAttribute('data-anchor-side'),Number(a.getAttribute('cx')),Number(a.getAttribute('cy'))]),[
+   ['top',460,80],['right',800,290],['bottom',460,500],['left',120,290]
+  ]);
+  const connect=(a:Element)=>act(async()=>a.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
+  await connect(anchors[1]);
+  await connect(document.querySelector('.edge-keyboard-anchor[data-anchor-card=root][data-anchor-side=left]')!);
+  const [edge]=readBoard(original.path,writeBoard(saved)).edges;
+  assert.deepEqual([edge.from,edge.fromSide,edge.to,edge.toSide],[frame.id,'right','root','left']);
+  assert.ok(document.querySelector('[data-edge="'+edge.id+'"]'));
  }finally{await act(async()=>root.unmount());}
 });

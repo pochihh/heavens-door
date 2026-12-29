@@ -14,12 +14,15 @@ import { insertBookmark, useBookmarkDrag } from './sortable';
 
 export type ExplorerModule='whiteboards'|'files'|'bookmarks'|'tags';
 type Entry={path:string;key?:string;folder?:string;name:string;symlink?:boolean};
-export function Explorer({snapshot,prefs,activeKey,module,starredTarget,session,onOpen,onSplit,onFolder,onCard,onIcon,onPrefs,onSettings}:{
+export function Explorer({snapshot,prefs,activeKey,module,starredTarget,session,onOpen,onSplit,onFolder,layoutActions,onLayout,onCard,onIcon,onPrefs,onSettings}:{
   snapshot:Snapshot;prefs:Preferences;activeKey:string;module:ExplorerModule;starredTarget:RefObject<HTMLDivElement|null>;session:Session;
-  onOpen:(key:string)=>void;onSplit:(key:string)=>void;onFolder:(folder:string)=>void;onCard:(folder:string)=>void;onIcon:(key:string)=>void;onPrefs:(change:(prefs:Preferences)=>Partial<Preferences>)=>void;onSettings?:(page:string)=>void;
+  onOpen:(key:string)=>void;onSplit:(key:string)=>void;onFolder:(folder:string,layout?:import('../shared').FolderLayout)=>void;layoutActions?:(folder:string)=>MenuAction[];onLayout?:(folder:string,layout:import('../shared').FolderLayout)=>void;onCard:(folder:string)=>void;onIcon:(key:string)=>void;onPrefs:(change:(prefs:Preferences)=>Partial<Preferences>)=>void;onSettings?:(page:string)=>void;
 }) {
   const confirm=useConfirmation();
-  const deleteBoard=(folder:string)=>session.deleteBoard(folder,names=>confirm({title:ui.whiteboard.deleteTitle,message:ui.whiteboard.confirmDelete(names),accept:ui.whiteboard.delete,danger:true}));
+  const deleteBoard=(folder:string)=>{
+    const label=snapshot.boards.some(b=>b.folder===folder&&b.bookshelf)?ui.folders.deleteFolder:ui.whiteboard.delete;
+    return session.deleteBoard(folder,names=>confirm({title:label,message:ui.whiteboard.confirmDelete(names),accept:label,danger:true}));
+  };
   const systemId=useId(),systemExpanded=!prefs.boardNavigation?.systemCollapsed;
   const toggleSystem=()=>onPrefs(p=>({boardNavigation:{order:p.boardNavigation?.order??{},...p.boardNavigation,systemCollapsed:!p.boardNavigation?.systemCollapsed}}));
   const expanded=useMemo(()=>new Set(prefs.navigation?.[module]?.expanded??['']),[prefs.navigation,module]);
@@ -73,9 +76,9 @@ export function Explorer({snapshot,prefs,activeKey,module,starredTarget,session,
   function clipboard(entry:Entry,cut:boolean){session.fileClipboard={root:snapshot.root,path:entry.path,cut};session.update({});}
   async function paste(folder:string){const clip=session.fileClipboard;if(!clip||clip.root!==snapshot.root)return;const path=await session.fileOperation({action:clip.cut?'move':'copy',path:clip.path,destination:(folder?folder+'/':'')+clip.path.split('/').at(-1)},ui.system.paste);if(clip.cut)session.fileClipboard=null;setExpanded(current=>new Set([...current,folder]));await refresh();return path;}
   function rename(entry:Entry){setCreation({folder:parent(entry.path),type:entry.folder===undefined?'file':'folder',rename:{path:entry.path,name:entry.name}});}
-  async function remove(entry:Entry){const board=snapshot.boards.find(b=>b.folder&&(b.folder===entry.path||b.path===entry.path)),card=snapshot.cards.find(c=>c.path===entry.path);if(board)await deleteBoard(board.folder);else if(card&&!snapshot.fileErrors?.[entry.path])await session.trashCard(card.path,card.revision);else await session.fileOperation({action:'trash',path:entry.path},ui.system.moveToTrash);await refresh();}
+  async function remove(entry:Entry){const board=snapshot.boards.find(b=>b.folder&&b.folder===entry.path),card=snapshot.cards.find(c=>c.path===entry.path);if(board)await deleteBoard(board.folder);else if(card&&!snapshot.fileErrors?.[entry.path])await session.trashCard(card.path,card.revision);else await session.fileOperation({action:'trash',path:entry.path},ui.system.moveToTrash);await refresh();}
   function fileActions(entry:Entry):MenuAction[]{
-    const blocked=entry.symlink||protectedPath(entry.path),root=!entry.path,mother=entry.path===snapshot.boards.find(b=>!b.folder)?.path,folder=entry.folder??parent(entry.path),clip=session.fileClipboard;
+    const blocked=entry.symlink||protectedPath(entry.path),root=!entry.path,mother=snapshot.boards.some(b=>b.path===entry.path||b.bookshelf?.path===entry.path),folder=entry.folder??parent(entry.path),clip=session.fileClipboard;
     return [
       ...(!root?[{label:ui.system.copy,icon:'copy' as const,disabled:blocked,separatorBefore:true,run:()=>clipboard(entry,false)},{label:ui.system.cut,disabled:blocked||mother,run:()=>clipboard(entry,true)}]:[]),
       {label:ui.system.paste,disabled:blocked||!clip||clip.root!==snapshot.root||clip.cut&&parent(clip.path)===folder,run:()=>attempt(paste(folder))},
@@ -86,10 +89,17 @@ export function Explorer({snapshot,prefs,activeKey,module,starredTarget,session,
     const internal=portable(folder).split('/').some(part=>part.startsWith('.')||part==='node_modules');
     if(module==='files')return [{label:ui.system.newFolder,icon:'folder',disabled:internal,run:()=>setCreation({folder,type:'folder'})},{label:ui.system.newFile,icon:'file',disabled:internal,run:()=>setCreation({folder,type:'file'})}];
     return [
-      {label:ui.common.newWhiteboard,icon:'map',disabled:internal,hint:internal?tooltips.explorer.internalFolder:undefined,run:()=>onFolder(folder)},
+      {label:ui.common.newWhiteboard,icon:'map',disabled:internal,hint:internal?tooltips.explorer.internalFolder:undefined,run:()=>onFolder(folder,'whiteboard')},
+      {label:ui.folders.newBookshelf,icon:'book',disabled:internal,run:()=>onFolder(folder,'bookshelf')},
       {label:ui.common.newCard,icon:'note',disabled:internal,hint:internal?tooltips.explorer.internalFolder:undefined,run:()=>onCard(folder)},
     ];
   };
+  function openEntry(entry:Entry){
+    if(!entry.key)return;
+    if(onLayout&&module==='files'&&entry.key.startsWith('board:')){
+      onLayout(entry.key.slice(6),entry.path.endsWith('.bookshelf')?'bookshelf':'whiteboard');
+    }else onOpen(entry.key);
+  }
   function actions(entry:Entry):MenuAction[] {
     const key=entry.key,index=key?prefs.starred.indexOf(key):-1;
     if(key?.startsWith('system:'))return [
@@ -99,10 +109,11 @@ export function Explorer({snapshot,prefs,activeKey,module,starredTarget,session,
       {label:ui.settings.title,icon:'settings',separatorBefore:true,run:()=>onSettings?.(['system:slipbox','system:trash'].includes(key)?'files':key.slice(7))},
     ];
     return [
+      ...(module==='whiteboards'&&entry.folder!==undefined?layoutActions?.(entry.folder)??[]:[]),
       ...(entry.folder!==undefined?creations(entry.folder):[]),
       ...(module==='whiteboards'&&entry.folder!==undefined?[{label:ui.explorer.showCards,checked:boardShowsCards(entry.folder,prefs.boardNavigation),checkType:'checkbox' as const,run:()=>onPrefs(p=>({boardNavigation:setBoardCards(p.boardNavigation,entry.folder!,!boardShowsCards(entry.folder!,p.boardNavigation))}))}]:[]),
       ...(key&&!entry.symlink?[
-        {label:ui.explorer.open,icon:'file' as const,run:()=>onOpen(key)},
+        {label:ui.explorer.open,icon:'file' as const,run:()=>openEntry(entry)},
         {label:ui.common.openInNewTab,icon:'external' as const,run:()=>onOpen(key)},
         {label:ui.common.openInAnotherTabGroup,icon:'splitRight' as const,run:()=>onSplit(key)},
         {label:index>=0?ui.explorer.removeFromStarred:ui.explorer.addToStarred,icon:'star' as const,danger:index>=0,run:()=>star(key)},
@@ -113,7 +124,7 @@ export function Explorer({snapshot,prefs,activeKey,module,starredTarget,session,
         ]:[]),
         ...(entry.folder===undefined&&module==='files'?[{label:ui.explorer.viewSource,icon:'source' as const,run:()=>onOpen('file:'+entry.path)}]:[]),
       ]:[]),
-      ...(module!=='files'&&key?.startsWith('board:')&&entry.folder?[{label:ui.whiteboard.delete,icon:'trash' as const,danger:true,separatorBefore:true,run:()=>attempt(deleteBoard(entry.folder!))}]:[]),
+      ...(module!=='files'&&key?.startsWith('board:')&&entry.folder?[{label:snapshot.boards.some(b=>b.folder===entry.folder&&b.bookshelf)?ui.folders.deleteFolder:ui.whiteboard.delete,icon:'trash' as const,danger:true,separatorBefore:true,run:()=>attempt(deleteBoard(entry.folder!))}]:[]),
       ...(module==='files'?fileActions(entry):[]),
       {label:ui.explorer.copyRelativePath,icon:'copy',run:()=>attempt(navigator.clipboard.writeText(entry.path||'.'))},
       {label:window.door.platform==='darwin'?ui.explorer.revealInFinder:ui.explorer.revealInFileManager,icon:'reveal',disabled:entry.symlink,run:()=>attempt(window.door.revealFile(entry.path))},
@@ -133,15 +144,15 @@ export function Explorer({snapshot,prefs,activeKey,module,starredTarget,session,
   }
   function row(entry:Entry,depth=0,saved?:'starred'|'recent',physical=false,branch=false,iconAligned=false):ReactNode {
     const key=entry.key,folder=entry.folder,expandedHere=folder!==undefined&&expanded.has(folder);
-    const info=key?documentInfo(key,snapshot):null,icon=folder!==undefined?(physical?'folder':'map'):info?.icon??fileIcon(entry.path);
-    return <div className={'tree-row '+(key&&activeKey===key?'current ':'')+(saved?'saved-row':'')} key={saved?key:entry.path} data-file-path={physical?entry.path:undefined} data-file-key={branch?undefined:key} data-drag-key={physical&&folder!==undefined&&folder?(snapshot.boards.some(b=>b.folder===folder)?'board:':'file:')+folder:key?.startsWith('system:')||branch?undefined:key} data-drag-path={entry.path} data-source-board={key?.startsWith('board:')?parent(key.slice(6)):undefined} data-drop-folder={folder??(key?.startsWith('system:')&&['slipbox','templates','journal'].includes(key.slice(7))?systemPath(key.slice(7) as 'slipbox'|'templates'|'journal',prefs):undefined)} data-drop-kind={physical||key?.startsWith('system:')?'folder':'board'} data-drop-board={physical&&snapshot.boards.some(b=>b.folder===folder)?'true':undefined} data-drop-name={entry.name} style={{paddingLeft:8+depth*16+(iconAligned?18:0)}}
+    const info=key?documentInfo(key,snapshot):null,icon=folder!==undefined?(physical?'folder':info?.icon??'map'):physical&&info?.kind==='board'?(entry.path.endsWith('.bookshelf')?'book':'map'):info?.icon??fileIcon(entry.path);
+    return <div className={'tree-row '+(key&&activeKey===key?'current ':'')+(saved?'saved-row':'')} key={saved?key:entry.path} data-file-path={physical?entry.path:undefined} data-file-key={branch?undefined:key} data-drag-key={physical&&folder!==undefined&&folder?(snapshot.boards.some(b=>b.folder===folder)?'board:':'file:')+folder:key?.startsWith('system:')||branch?undefined:key} data-drag-path={entry.path} data-source-board={key?.startsWith('board:')?parent(key.slice(6)):undefined} data-drop-folder={folder??(key?.startsWith('system:')&&['slipbox','templates','journal'].includes(key.slice(7))?systemPath(key.slice(7) as 'slipbox'|'templates'|'journal',prefs):undefined)} data-drop-kind={physical||info?.icon==='book'||key?.startsWith('system:')?'folder':'board'} data-drop-board={physical&&snapshot.boards.some(b=>b.folder===folder&&b.layout!=='bookshelf')?'true':undefined} data-drop-name={entry.name} style={{paddingLeft:8+depth*16+(iconAligned?18:0)}}
       onContextMenu={e=>{e.preventDefault();show(actions(entry),e,true);}}
       onKeyDown={e=>{if(module==='whiteboards'&&key?.startsWith('board:')&&folder&&!(e.target instanceof HTMLInputElement)&&(e.key==='Delete'||e.key==='Backspace')){e.preventDefault();e.stopPropagation();attempt(deleteBoard(folder));return;}if(module==='files'&&!(e.target instanceof HTMLInputElement)){const command=e.metaKey||e.ctrlKey,key=e.key.toLowerCase();if(command&&['c','x','v'].includes(key)||key==='f2'||key==='delete'||e.metaKey&&key==='backspace'){e.preventDefault();e.stopPropagation();if(command&&key==='v')attempt(paste(entry.folder??parent(entry.path)));else if(entry.path&&!entry.symlink&&!protectedPath(entry.path)){if(command&&['c','x'].includes(key))clipboard(entry,key==='x');else if(key==='f2')rename(entry);else attempt(remove(entry));}return;}}if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();e.stopPropagation();show(actions(entry),e);}}}>
       {!saved&&!iconAligned&&(folder!==undefined?<button className="tree-disclosure" data-tooltip={tooltips.explorer.disclosure(entry.path||snapshot.name,expandedHere)} aria-label={tooltips.explorer.disclosure(entry.path||snapshot.name,expandedHere)} aria-expanded={expandedHere} onClick={()=>toggle(folder)}><Icon name={expandedHere?'down':'chevron'} size={12}/></button>:<span className="tree-spacer"/>)}
       <button className="file-button" disabled={entry.symlink} data-tooltip={entry.symlink?tooltips.explorer.symbolicLink(entry.path):tooltips.explorer.open(entry.path||snapshot.name)}
         onPointerDown={key?e=>module==='whiteboards'?boardDrag(e,key,false):physical?fileDrag(e,key,false):drag(e,key,saved==='starred'):undefined}
         onKeyDown={e=>{if(module==='whiteboards'&&key&&e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const group=[...boardGroups].find(([,keys])=>keys.includes(key))?.[0];if(group!==undefined)reorder(key,groupKeys(group).indexOf(key)+(e.key==='ArrowUp'?-1:1),group);return;}if(saved==='starred'&&key&&e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();onPrefs(p=>({starred:insertBookmark(p.starred,key,p.starred.indexOf(key)+(e.key==='ArrowUp'?-1:1),true)}));}}}
-        onClick={()=>{if(physical&&folder!==undefined)toggle(folder);else if(key)onOpen(key);}}>
+        onClick={()=>{if(physical&&folder!==undefined)toggle(folder);else openEntry(entry);}}>
         <span className="row-icon"><DocumentIcon value={key?prefs.icons[key]:undefined} fallback={entry.symlink?'link':icon}/></span><span>{entry.name}</span>
       </button>
       <span className="row-actions">{folder!==undefined&&module!=='whiteboards'&&<Tool icon="plus" label={tooltips.explorer.add(entry.path||snapshot.name)} onClick={e=>show(creations(folder),e)}/>}<Tool icon="more" label={tooltips.common.moreActions(entry.name)} onClick={e=>show(actions(entry),e)}/></span>

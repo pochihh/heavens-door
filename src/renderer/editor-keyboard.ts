@@ -46,6 +46,13 @@ function lineBoundary(editor:Editor,end:boolean){
 }
 export function cardKeyboard(getBindings:()=>Keybindings|undefined=()=>undefined){return Extension.create({name:'cardKeyboard',priority:10000,addProseMirrorPlugins(){const editor=this.editor;return [new Plugin({props:{handleKeyDown(_view,event){
   if(event.isComposing)return false;const prefs=getBindings(),platform=window.door?.platform??'darwin',match=(id:Parameters<typeof binding>[0],extend=false)=>matchesBinding(event,id,prefs,platform,extend);
+  const {selection}=editor.state;
+  if(selection.empty&&!event.shiftKey&&!event.altKey&&!event.metaKey&&!event.ctrlKey){
+    const dir=event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0;
+    if(dir&&(dir<0?selection.$head.nodeBefore:selection.$head.nodeAfter)?.type.name==='mathInline'){
+      editor.commands.setTextSelection(selection.head+dir);return true;
+    }
+  }
   if(match('indent')||match('outdent')){
     if(indentEditorLines(editor,match('indent')?1:-1))return true;
     if(editor.state.selection.$from.parent.isTextblock&&!editor.isActive('table')){if(match('indent'))editor.commands.insertContent('  ');return true;}return false;

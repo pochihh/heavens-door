@@ -1,8 +1,22 @@
 # View blocks
 
+## Bookshelf View
+
+A matching `Research/Research.bookshelf` stores one view definition as YAML without a Markdown fence. It stores the View tabs, filters, fields, grouping, sort and any explicit manual order. The folder path supplies the scope at query time. Moving the folder keeps that scope intact. A reference on a Whiteboard does not change who owns a card.
+
+New Bookshelves start with Table and direct cards only. Change the initial view and **Include subfolders** under **Settings → Files and folders**. Each Bookshelf saves its own subfolder option. Search narrows the current results temporarily. **New card** creates a Markdown file in this folder unless a compatible view filter supplies a more specific path. Kanban needs a status or select property and Timeline needs a date property.
+
+Run `node --import tsx --test tests/bookshelf.test.ts` for storage, scope, links and recovery. Run `npm run test:reader -- --bookshelf-only` on the desktop for split layouts, switching, editing views, removal, Undo and card creation in an isolated Workspace.
+
+## Embedded views
+
 View blocks work in Markdown cards and the Markdown body of `.tag` files. They store a query and named Table, Kanban, Gallery or Timeline views in a fenced `view-block`. Results reference source cards. Table has Grid and Compact appearances: Grid edits source-card properties directly, while Compact uses aligned rows that open the card popup. Kanban cards show read-only property previews; click anywhere on the card to edit it in the shared card popup. Opening or filtering a block still never changes a source card.
 
 ## Use in the app
+
+New view blocks in cards start with an empty query (an empty any group). Choose **Select tag**, **New tag with Status**, **All cards**, or **Query** for custom conditions. No results request runs until a source is chosen. A tag page starts scoped to that tag. An existing all-cards query stays unchanged.
+
+**Query → Edit statuses** identifies the owning tag and field. Editing this list changes the tag for every view using it. **New tag with Status** creates the tag with the first option as the default, adds a tag condition and exposes its Status column. Creating the tag and editing the query are separate undo steps.
 
 In a card, use the **Add block** button beside a content block and choose **Add view block** (database icon). In a tag page, choose **Add view block** below the existing views. This explicitly switches that tag page to saved blocks; old tag pages retain their existing property editing and Kanban behavior until a block is added or a Kanban card is explicitly reordered. That first reorder saves equivalent views in a block. The tag schema remains in frontmatter, and view blocks live in its ordinary Markdown body.
 
@@ -68,7 +82,7 @@ Property suggestions come from positively selected tags and their inherited fiel
 
 ## UI and validation
 
-Use compact theme-aware controls. Query sits above the view tabs; a funnel button opens the current-view filter. Query and filter expressions appear only inside their editors. Keep nested Boolean groups explicit inside those editors. A group’s Remove control belongs in its top-right corner, with the shared destructive hover/focus color. Its sibling conditions stay intact. Do not add explanatory Filter footers or empty-condition filler. Esc and outside click dismiss the popup without saving drafts; Done validates and saves.
+Use compact theme-aware controls. Query sits above the view tabs; a funnel button opens the current-view filter. Query and filter expressions appear only inside their editors. Keep nested Boolean groups explicit inside those editors. A group’s Remove control belongs in its top-right corner, with the shared destructive hover/focus color. Its sibling conditions stay intact. Do not add explanatory Filter footers or empty-condition filler. Done, Escape and outside clicks save valid edits. Existing Status options autosave as you edit them. Creating a tag still requires **Create tag**.
 
 Malformed YAML, unsupported versions, misspelled options/operators, unresolved property keys and incompatible types show an error inside the affected block. YAML syntax errors include the parser’s source location. Semantic errors identify the offending property/option. The raw source remains editable through **Edit YAML**. An error in one view leaves other views usable; a shared-query error affects all views. Unknown keys are never ignored to run a broader query. Invalid source values simply fail typed comparisons; per-card diagnostic counts and typo correction suggestions remain follow-up work.
 

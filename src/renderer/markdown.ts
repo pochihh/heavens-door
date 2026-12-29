@@ -1,10 +1,12 @@
+import {markdownSource} from '../block-insertion';
+export {markdownSource};
 import {progressPreview,updateCardProgress} from './progress-bar';
 import {highlightCodePreview} from './code-highlight';
 import {isHexColor} from '../colors';
 import {annotationView,annotationReferences} from '../reading';
 import '../document-links';
 import {mathHtml,mathToken} from './math';
-marked.use({extensions:([{name:'mathBlock',level:'block'},{name:'mathInline',level:'inline'}] as const).map(({name,level})=>({name,level,start:(source:string)=>source.indexOf(name==='mathBlock'?'$$':'$'),tokenizer:(source:string)=>mathToken(source,name==='mathBlock'),renderer:(token)=>name==='mathBlock'?'<div class="math-block">'+mathHtml(token.text,true)+'</div>':mathHtml(token.text)}))});
+marked.use({extensions:([{name:'mathBlock',level:'block'},{name:'mathInline',level:'inline'}] as const).map(({name,level})=>({name,level,start:(source:string)=>name==='mathBlock'?source.indexOf('$$'):source.search(/\$|\\\(/),tokenizer:(source:string)=>mathToken(source,name==='mathBlock'),renderer:(token)=>name==='mathBlock'?'<div class="math-block">'+mathHtml(token.text,true)+'</div>':mathHtml(token.text)}))});
 import {parseImageLayout,imageHtml,imagePlaceholderIcon} from './image-layout';
 import { ui } from '../text/ui';
 import { marked, type Token } from 'marked';
@@ -25,10 +27,6 @@ export function assetPath(notePath: string, source: string) {
 export function unsupported(body: string) {
   const parts=annotationView(body);if(parts.error)return true;let text=annotationReferences(parts.content);marked.walkTokens(marked.lexer(body),token=>{if(['html','code','codespan'].includes(token.type))text=text.replace(token.raw,'');});
   return /!\[\[|\[\^/m.test(text);
-}
-export function markdownSource(body:string){
-  if(!/(?:<\/div>|<div\b[^>\n]*\/>)[ \t]*\r?\n(?=[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t])/.test(body))return body;
-  return marked.lexer(body).map(token=>token.type==='html'?token.raw.replace(/((?:<\/div>|<div\b[^>\n]*\/>)[ \t]*\r?\n)(?=[ \t]{0,3}(?:[-+*]|\d+[.)])[ \t])/g,'$1\n'):token.raw).join('');
 }
 export function preview(body: string,path: string,reservedTitle=true) {
   // Match the editor's Markdown whitespace without mounting an editor for each preview.
@@ -56,7 +54,7 @@ export function previewHtml(html:string,path:string){return renderPreview(html,p
 function renderPreview(html:string,path:string,reservedTitle=true) {
   const clean=DOMPurify.sanitize(html,{FORBID_TAGS:['script','style','iframe','object','embed','form','button','textarea','select','video','audio','source','link','meta'],ALLOWED_URI_REGEXP:/^(?:(?:https?|mailto):|card:[\w-]+$|wiki:[^\s]+$|[^:]*$)/i});
   const template=document.createElement('template'); template.innerHTML=clean;
-  for(const code of template.content.querySelectorAll<HTMLElement>('pre>code')){if(code.classList.contains('language-sp-bar'))code.parentElement!.replaceWith(progressPreview((code.textContent??'').trim()));else highlightCodePreview(code);}
+  for(const code of template.content.querySelectorAll<HTMLElement>('pre>code')){if(code.classList.contains('language-sp-bar'))code.parentElement!.replaceWith(progressPreview((code.textContent??'').trim()));else if(!code.classList.contains('language-mermaid'))highlightCodePreview(code);}
   for(const mark of template.content.querySelectorAll<HTMLElement>('mark[data-annotation]'))mark.style.backgroundColor=isHexColor(mark.dataset.color)?mark.dataset.color!:'transparent';
   if(reservedTitle){let title=template.content.firstElementChild;
   if(title?.tagName!=='H1'){title=document.createElement('h1');template.content.prepend(title);}
@@ -113,6 +111,15 @@ function renderPreview(html:string,path:string,reservedTitle=true) {
     body.classList.add('image-layout-content');
     for(const item of body.querySelectorAll<HTMLElement>('[data-better-edit-image="filled"]')){
       item.classList.add('editor-image');
+      const clip=item.querySelector<HTMLElement>('div[style*="overflow: hidden"]'),image=clip?.querySelector('img');
+      const width=parseFloat(item.style.width);
+      if(clip&&image&&item.style.width.endsWith('px')&&width>0){
+        // Scale the frame and crop offsets together without changing the stored pixels.
+        clip.className='image-clip';clip.style.aspectRatio=width+' / '+parseFloat(clip.style.height);clip.style.height='auto';clip.style.position='relative';image.style.position='absolute';image.style.left=image.style.top='0';
+        image.style.width=parseFloat(image.style.width)/width*100+'%';
+        image.style.marginLeft=parseFloat(image.style.marginLeft)/width*100+'%';
+        image.style.marginTop=parseFloat(image.style.marginTop)/width*100+'%';
+      }
       const caption=item.querySelector('p');if(caption){const hidden=caption.style.display==='none';caption.removeAttribute('style');caption.className='image-caption';if(hidden)caption.style.display='none';}
     }
     for(const item of body.querySelectorAll<HTMLElement>('[data-better-edit-image="placeholder"]')){

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
+import {readFile} from 'node:fs/promises';
 import {act} from 'react';
 import type {Bridge,Card,Preferences,Snapshot} from '../src/shared';
 import {remapPath,remapPreferences} from '../src/path-remap';
@@ -17,7 +18,7 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
   const prefs:Preferences={actionHub:['whiteboards','files','bookmarks','tags','search','agent','history','style','calendar','graph'].map(command=>({command:command as import('../src/action-hub').HubCommand})),theme:'light',stem:'untitled',starred:[],recent:[],icons:{}};
   let snapshot:Snapshot={root:'/test/workspace',name:'Workspace',cards:[card,{id:'loose',path:'loose.md',name:'loose',revision:'r',legacy:false}],boards:[{path:'Workspace.whiteboard',folder:'',name:'Workspace',revision:'b1',cards:[{id:'ideas',cardId:'',folder:'Ideas',x:20,y:20,width:340,height:280}],edges:[]},{path:'Ideas/Ideas.whiteboard',folder:'Ideas',name:'Ideas',revision:'b2',cards:[{id:'p',cardId:'a',x:0,y:0,width:340,height:280}],edges:[]}],folders:['','Ideas'],tags:[],preferences:prefs,issues:[],historyAvailable:false};
   const requests:string[]=[];let rejectSave=false;
-  window.door={setAutomaticDownloads:async enabled=>({currentVersion:'test',status:'idle',canInstall:false,automaticDownloads:enabled}),cssSnippets:async()=>[],importCssSnippets:async()=>{},revealCssSnippets:async()=>{},onCssSnippetsChange:()=>()=>{},importPdfFile:async()=>{throw new Error('Unexpected PDF attachment');},relinkPdfSource:async()=>null,chooseReadingFiles:async()=>({imports:[],errors:[]}),importReading:async()=>{throw new Error('Unexpected reading import');},capturePage:async()=>{throw new Error('Unexpected capture');},capturePairing:async()=>{throw new Error('Unexpected pairing');},refreshFeed:async()=>({imported:0}),attachmentData:async()=>new Uint8Array(),updateState:async()=>({currentVersion:'0.1.2',status:'idle',canInstall:false}),checkUpdates:async()=>({currentVersion:'0.1.2',status:'up-to-date',canInstall:false}),downloadUpdate:async()=>({currentVersion:'0.1.2',status:'idle',canInstall:false}),installUpdate:async()=>undefined,openDownloadPage:async()=>undefined,openExternal:async()=>undefined,onUpdateChange:()=>()=>undefined,resolveImage:async()=>[],importImageLink:async()=>({src:'',alt:''}),importImage:async()=>({src:"_assets/test.png",alt:"Test"}),imageData:async()=>new Uint8Array(),copyImage:async()=>undefined,appLogo:async()=>({image:'',custom:false}),importAppLogo:async()=>null,applyAppLogo:async()=>({image:'',custom:false}),cancelAppLogo:async()=>undefined,resetAppLogo:async()=>({image:'',custom:false}),revealBranding:async()=>undefined,appSettings:async()=>({hardwareAcceleration:true,restartRequired:false}),setHardwareAcceleration:async enabled=>({hardwareAcceleration:enabled,restartRequired:!enabled}),onAppSettingsChange:()=>()=>undefined,graphicsDiagnostics:async()=>({hardwareAcceleration:true,features:{},electron:'test',chromium:'test'}),reorderWorkspaces:async()=>[],renameWorkspace:async()=>[],relinkWorkspace:async()=>[],unregisterWorkspace:async()=>[],listWorkspaces:async()=>[{root:snapshot.root,name:snapshot.name,status:'available',lastUpdated:1700000000000},{root:'/missing/test',name:'Missing workspace',status:'missing',lastUpdated:null}],openWorkspace:async()=>snapshot,revealFile:async()=>undefined,chooseWorkspace:async()=>snapshot,demo:async()=>snapshot,onClosing:()=>()=>undefined,finishClosing:()=>undefined,cancelClosing:()=>undefined,reload:()=>undefined,newWindow:async()=>undefined,platform:'darwin',assetUrl:p=>p,currentWorkspace:async()=>snapshot,onChange:()=>()=>undefined,request:async request=>{
+  window.door={setWindowTheme:async()=>{},setAutomaticDownloads:async enabled=>({currentVersion:'test',status:'idle',canInstall:false,automaticDownloads:enabled}),cssSnippets:async()=>[],importCssSnippets:async()=>{},revealCssSnippets:async()=>{},onCssSnippetsChange:()=>()=>{},importPdfFile:async()=>{throw new Error('Unexpected PDF attachment');},relinkPdfSource:async()=>null,chooseReadingFiles:async()=>({imports:[],errors:[]}),importReading:async()=>{throw new Error('Unexpected reading import');},capturePage:async()=>{throw new Error('Unexpected capture');},capturePairing:async()=>{throw new Error('Unexpected pairing');},refreshFeed:async()=>({imported:0}),attachmentData:async()=>new Uint8Array(),updateState:async()=>({currentVersion:'0.1.2',status:'idle',canInstall:false}),checkUpdates:async()=>({currentVersion:'0.1.2',status:'up-to-date',canInstall:false}),downloadUpdate:async()=>({currentVersion:'0.1.2',status:'idle',canInstall:false}),installUpdate:async()=>undefined,openDownloadPage:async()=>undefined,openExternal:async()=>undefined,onUpdateChange:()=>()=>undefined,resolveImage:async()=>[],importImageLink:async()=>({src:'',alt:''}),importImage:async()=>({src:"_assets/test.png",alt:"Test"}),imageData:async()=>new Uint8Array(),copyImage:async()=>undefined,appLogo:async()=>({image:'',custom:false}),importAppLogo:async()=>null,applyAppLogo:async()=>({image:'',custom:false}),cancelAppLogo:async()=>undefined,resetAppLogo:async()=>({image:'',custom:false}),revealBranding:async()=>undefined,appSettings:async()=>({hardwareAcceleration:true,restartRequired:false}),setHardwareAcceleration:async enabled=>({hardwareAcceleration:enabled,restartRequired:!enabled}),onAppSettingsChange:()=>()=>undefined,graphicsDiagnostics:async()=>({hardwareAcceleration:true,features:{},electron:'test',chromium:'test'}),reorderWorkspaces:async()=>[],renameWorkspace:async()=>[],relinkWorkspace:async()=>[],unregisterWorkspace:async()=>[],listWorkspaces:async()=>[{root:snapshot.root,name:snapshot.name,status:'available',lastUpdated:1700000000000},{root:'/missing/test',name:'Missing workspace',status:'missing',lastUpdated:null}],openWorkspace:async()=>snapshot,revealFile:async()=>undefined,chooseWorkspace:async()=>snapshot,demo:async()=>snapshot,onClosing:()=>()=>undefined,finishClosing:()=>undefined,cancelClosing:()=>undefined,reload:()=>undefined,newWindow:async()=>undefined,platform:'darwin',assetUrl:p=>p,currentWorkspace:async()=>snapshot,onChange:()=>()=>undefined,request:async request=>{
     requests.push(request.kind);
     switch(request.kind){
       case 'listFiles':return request.path===''?[{name:'Ideas',path:'Ideas',kind:'folder'},{name:'assets',path:'assets',kind:'folder'}]:request.path==='assets'?[{name:'photo.jpg',path:'assets/photo.jpg',kind:'file'}]:[{name:'A.md',path:'Ideas/A.md',kind:'file'}];
@@ -44,7 +45,7 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
       }
       default:throw new Error('Unexpected '+request.kind);
     }
-  }} as Bridge;
+  },plugins:async()=>({plugins:[]})} as Bridge;
   const {createRoot}=await import('react-dom/client');
   const {App,session}=await import('../src/renderer/App');
   let root=createRoot(document.getElementById('root')!);
@@ -55,7 +56,8 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
   };
   try {
     await act(async()=>{session.update({snapshot});root.render(<App/>);});await settle();
-    await click('[aria-label="Settings"]');
+    assert.equal(document.documentElement.dataset.theme,'light','active workspace keeps its saved appearance');
+    await click('.statusbar > [aria-label="Settings"]');
     assert.ok(document.querySelector('[role=dialog][aria-label="Settings"] [role=tablist][aria-label="Settings features"]'));
     await act(async()=>session.update({error:'Error: Could not save settings'}));
     assert.equal(document.querySelectorAll('.context-banner').length,1);assert.ok(document.querySelector('.settings-window>.context-banner'),'Settings failures remain inside the active modal');
@@ -96,7 +98,7 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
     assert.equal(document.querySelector('.explorer-module>.module-toolbar'),null,'navigation has no empty toolbar');
     const tree=document.querySelector<HTMLElement>('.file-tree')!;
     await act(async()=>{tree.focus();tree.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true}));});
-    assert.deepEqual([...document.querySelectorAll('[role=menuitem]')].map(e=>e.textContent),['New whiteboard','New card','Refresh Explorer','Collapse folders']);
+    assert.deepEqual([...document.querySelectorAll('[role=menuitem]')].map(e=>e.textContent),['New whiteboard','New bookshelf','New card','Refresh Explorer','Collapse folders']);
     await act(async()=>document.querySelector('[role=menu]')!.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
     assert.ok(document.activeElement===tree,'keyboard context menus restore focus: '+document.activeElement?.outerHTML.slice(0,250));
     assert.equal(document.querySelector('.statusbar [aria-label^=Undo]'),null);
@@ -116,6 +118,10 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
     assert.equal(document.querySelector('[role=menuitem]')?.textContent,'Manage workspaces');
     await click('[role=menuitem]');
     assert.ok(document.querySelector('[role=dialog][aria-label="Manage workspaces"]'));
+    assert.ok(document.querySelector('.workspace-manager>.panel-title [aria-label="Refresh workspace availability and update times"]'));
+    assert.equal(document.querySelector('.workspace-manager .workspace-manager-toolbar'),null,'refresh belongs to the Dialog header');
+    assert.ok(document.querySelector('.workspace-manager-actions>.primary'));
+    assert.ok(document.querySelector('.registered-workspace [aria-label="Open workspace"] .lucide-external-link'));
     assert.ok(document.querySelector('[aria-label^="Unregister Workspace"]')?.hasAttribute('disabled'));
     assert.equal(document.querySelector('.registered-workspace time')?.getAttribute('datetime'),new Date(1700000000000).toISOString());
     assert.equal(document.querySelector('.registered-workspace[data-status=available] .workspace-availability'),null);
@@ -145,7 +151,7 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
     await click('.activity-bar [aria-label="Search"]');
     assert.ok(document.querySelector('.search-view input[aria-label="Search workspace"]'),'Search keeps its input');
     assert.equal(document.querySelector('[aria-label="Search actions"]'),null);
-    await click('.activity-bar [aria-label="Whiteboard explorer"]');
+    await click('.activity-bar [aria-label="Workspace explorer"]');
     const control=document.querySelector<HTMLElement>('[aria-label="Switch workspace · Workspace"]')!;
     await act(async()=>{control.dispatchEvent(new dom.window.MouseEvent('pointerover',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,470));});
     assert.match(document.querySelector('[role=tooltip]')?.textContent??'',/Switch or manage workspaces/);
@@ -154,7 +160,7 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
     assert.equal(document.querySelector('[role=tooltip]'),null);
 
     await click('[data-tooltip="Expand Ideas"]');
-    assert.equal(document.querySelector('.file-tree [data-file-key="card:a"]'),null,'Whiteboard explorer omits note rows');
+    assert.equal(document.querySelector('.file-tree [data-file-key="card:a"]'),null,'Workspace explorer omits note rows');
     await click('.activity-bar [aria-label="File explorer"]');
     await click('[data-tooltip="Expand Ideas"]');
     await click('[data-tooltip="Open Ideas/A.md in the active Document Tabs"]');
@@ -203,7 +209,7 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
     await click('[aria-label="Collapse Left sidebar"]');
     await click('.activity-bar [aria-label="Agent console"]');
     assert.ok(document.querySelector('.left-dock [aria-label="Agent console"][role=tabpanel]'),'activity buttons reveal a module in its chosen location');
-    await click('.activity-bar [aria-label="Whiteboard explorer"]');
+    await click('.activity-bar [aria-label="Workspace explorer"]');
     await click('.file-tree [data-file-key="board:Ideas"] .file-button');
     await click('.file-tree [aria-label="More actions for Ideas"]');
     const newNote=[...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find(b=>b.textContent==='New card')!;
@@ -271,13 +277,35 @@ test('desktop shell reuses tabs, splits the same card, shares edits and restores
     await click('.card-popup [aria-label="Open in new tab"]');
     assert.equal(document.querySelector('.card-popup'),null);assert.equal(document.querySelectorAll('.active-pane [role=tab]').length,beforeTabs+1);
     assert.equal(document.querySelector<HTMLButtonElement>('.active-pane [aria-label="Go back"]')?.disabled,true,'a new tab starts its own history');
-    await act(async()=>{await session.flushPreferences();session.update({snapshot:null,draft:null});});
+    await act(async()=>{await session.run(()=>session.flushPreferences());session.dispose();session.update({snapshot:null,draft:null});});
+    assert.equal(document.documentElement.dataset.theme,'dark','no-workspace screen stays dark even on a light system');
     assert.equal(document.querySelector('.welcome [aria-expanded]'),null,'startup shows management directly');
     assert.ok(document.querySelector('.workspace-start-manager .workspace-availability'),'workspace status is accessible without any open workspace');
+    assert.equal(document.querySelector('.startup-brand h1')?.textContent,"Heaven's Door");
+    assert.equal(document.querySelector('.startup-version')?.textContent,'Version 0.1.2');
+    assert.equal(document.querySelector('.workspace-start-heading h2')?.textContent,'Workspaces');
+    assert.ok(document.querySelector('.startup-logo'));
+    assert.ok(document.querySelector('.workspace-start-manager [aria-label="Open workspace"] .lucide-external-link'));
+    await click('.workspace-start-manager [data-status=available] [aria-label="Open workspace"]');
+    assert.equal(document.querySelector('.workspace-start-manager'),null,'registered workspaces open from the startup list');
+    window.door.listWorkspaces=async()=>[];window.door.chooseWorkspace=async()=>null;
+    await act(async()=>{await session.run(()=>session.flushPreferences());session.dispose();session.update({snapshot:null,draft:null});});await settle();
+    assert.equal(document.querySelector('.workspace-empty p')?.textContent,'No workspaces yet');
+    assert.equal(document.querySelector('.workspace-start-manager [aria-label="Open workspace"]'),null);
+    await click('.workspace-manager-actions>.primary');
+    assert.ok(document.querySelector('.workspace-empty'),'cancelling the folder picker preserves the startup page');
+    window.door.chooseWorkspace=async()=>snapshot;await click('.workspace-manager-actions>.primary');
+    assert.equal(document.querySelector('.workspace-start-manager'),null,'the same folder picker opens or creates the workspace');
+
 
 
 
   } finally {
     await act(async()=>root.unmount());session.dispose();dom.window.close();
   }
+});
+
+test('startup HTML is dark before scripts, CSS and workspace preferences load',async()=>{
+  const html=await readFile(new URL('../src/renderer/index.html',import.meta.url),'utf8'),dom=new JSDOM(html);
+  try{assert.equal(dom.window.document.documentElement.dataset.theme,'dark');assert.equal(dom.window.getComputedStyle(dom.window.document.documentElement).colorScheme,'dark');assert.equal(dom.window.getComputedStyle(dom.window.document.documentElement).backgroundColor,'rgb(46, 50, 54)');}finally{dom.window.close();}
 });

@@ -97,16 +97,27 @@ export async function operateFile(root:string,trash:string,op:FileOperation):Pro
       for(const path of paths){if(!(await fs.stat(await checkedPath(root,path))).isFile()||! /\.(md|whiteboard)$/.test(path))continue;const raw=await fs.readFile(await checkedPath(root,path),'utf8');try{if(path.endsWith('.md')){ids.set(readCard(path,raw).id,randomUUID());notes.set(path,raw);}else boards.set(path,readBoard(path,raw));}catch{/* Preserve the raw copied file. */}}
       for(const path of paths){const final=remapPath(path,from,to),next=remapPath(final,to,staging);if(!(await fs.stat(await checkedPath(root,path))).isFile())continue;
         if(notes.has(path)){const raw=notes.get(path)!,card=readCard(path,raw),{front,body}=splitNote(raw);front.set('card-id',ids.get(card.id)!);const file=front.getIn(['source','file']);if(typeof file==='string'){const target=remapPath(join(dirname(path),decodeURIComponent(file)),from,to);front.setIn(['source','file'],relative(dirname(final),target).split(sep).map(encodeURIComponent).join('/'));}await fs.writeFile(await checkedPath(root,next),'---\n'+front.toString()+'---\n'+moveCardLinks(body,path,final,p=>remapPath(p,from,to)));}
+        else if(directory&&path===join(from,basename(from)+'.bookshelf')&&basename(from)!==basename(to))await fs.rename(await checkedPath(root,next),await vacant(root,join(staging,basename(to)+'.bookshelf')));
         else if(boards.has(path)){const board=boards.get(path)!,boardPath=directory&&basename(path)===basename(dirname(path))+'.whiteboard'?remapPath(join(dirname(final),basename(dirname(final))+'.whiteboard'),to,staging):next;await fs.writeFile(await checkedPath(root,next),writeBoard({...board,name:basename(remapPath(boardPath,staging,to),'.whiteboard'),cards:board.cards.map(p=>p.folder?{...p,folder:remapPath(p.folder,from,to)}:{...p,cardId:ids.get(p.cardId)??p.cardId,...(p.object?.type==='image'?{object:{...p.object,html:moveCardLinks(p.object.html,path,final,target=>remapPath(target,from,to))}}:{})})}));if(boardPath!==next)await fs.rename(await checkedPath(root,next),await vacant(root,boardPath));}
       }
     await vacant(root,to);await fs.rename(temporary,target);
     }catch(e){await fs.rm(temporary,{recursive:directory,force:true});throw e;}
     return {path:to,inverse:{action:'trash',path:to,expected:await fileStamp(root,to)}};
   }
-  const directory=(await fs.stat(source)).isDirectory(),oldBoard=join(to,basename(from)+'.whiteboard'),newBoard=join(to,basename(to)+'.whiteboard'),ownedBoard=directory&&(await fs.readdir(source)).includes(basename(from)+'.whiteboard');
-  if(ownedBoard&&oldBoard!==newBoard&&(await fs.readdir(source)).some(n=>n.toLocaleLowerCase()===basename(newBoard).toLocaleLowerCase()))throw new Error(ui.errors.fileNameConflict);
+  const names=(await fs.stat(source)).isDirectory()&&basename(from)!==basename(to)?await fs.readdir(source):[];
+  const layouts=['.whiteboard','.bookshelf'].filter(ext=>names.includes(basename(from)+ext));
+  for(const ext of layouts)if(names.some(n=>n.toLocaleLowerCase()===(basename(to)+ext).toLocaleLowerCase()))throw new Error(ui.errors.fileNameConflict);
   await fs.rename(source,target);
-  if(ownedBoard&&oldBoard!==newBoard)try{await fs.rename(await checkedPath(root,oldBoard),await vacant(root,newBoard));}catch(e){await fs.rename(target,source);throw e;}
+  const renamed:string[]=[];
+  try{
+    for(const ext of layouts){
+      await fs.rename(await checkedPath(root,join(to,basename(from)+ext)),await vacant(root,join(to,basename(to)+ext)));
+      renamed.push(ext);
+    }
+  }catch(e){
+    for(const ext of renamed.reverse())await fs.rename(await checkedPath(root,join(to,basename(to)+ext)),await vacant(root,join(to,basename(from)+ext)));
+    await fs.rename(target,source);throw e;
+  }
   if(record){await fs.unlink(await checkedPath(root,op.path));await fs.rmdir(dirname(source));}
   return {path:to,inverse:{action:record?'trash':'move',path:to,...(!record?{destination:from}:{}),expected:await fileStamp(root,to)}};
 }

@@ -1,0 +1,7 @@
+{
+  "apiVersion": 1,
+  "id": "word-count",
+  "name": "Word count",
+  "version": "1.0.0",
+  "commands": [{ "id": "count", "title": "Count words in Markdown files", "entry": "main.mjs" }]
+}

@@ -12,7 +12,7 @@ export type CardInfo = Omit<Card, 'body'|'header'>;
 export type AnchorSide = 'top' | 'right' | 'bottom' | 'left';
 export type Arrowhead = 'none' | 'arrow' | 'triangle' | 'triangle-outline';
 export interface Stroke { strokeColor?:string; strokeWidth?:number; strokeStyle?:'solid'|'dashed'|'dotted'|'none' }
-export type BoardObject={type:'text';text:string;shape:'none'|'rectangle'|'rounded'|'ellipse'|'diamond';fontSize?:FontSize;textColor?:string}|{type:'image';html:string};
+export type BoardObject={type:'text';text:string;shape:'none'|'rectangle'|'rounded'|'ellipse'|'diamond';fontSize?:FontSize;textColor?:string}|{type:'image';html:string}|{type:'frame';title:string;fontSize?:FontSize};
 export interface Placement extends Stroke {object?:BoardObject; fillColor?:string; id: string; cardId: string; x: number; y: number; width: number; height: number; collapsed?:boolean; autoHeight?:boolean; pdf?:{page?:number;expanded?:boolean;notes?:boolean}; folder?: string }
 export interface Edge extends Stroke { kind?:'branch'; id:string; from:string; to:string; fromSide?:AnchorSide; toSide?:AnchorSide; fromArrowhead?:Arrowhead; toArrowhead?:Arrowhead; label?:string; labelSize?:FontSize }
 export type EdgeStyle = Pick<Edge,'strokeColor'|'strokeWidth'|'strokeStyle'|'fromArrowhead'|'toArrowhead'|'labelSize'>;
@@ -20,7 +20,10 @@ export function edgeStyle(edge:EdgeStyle):EdgeStyle {
   return {strokeColor:edge.strokeColor,strokeWidth:edge.strokeWidth??2,strokeStyle:edge.strokeStyle==='none'?'solid':edge.strokeStyle??'solid',fromArrowhead:edge.fromArrowhead??'none',toArrowhead:edge.toArrowhead??'none',labelSize:edge.labelSize??'s'};
 }
 export interface Mention { from:string; to:string; fromAnnotation?:string }
-export interface Board { path: string; folder: string; name: string; revision: string; cards: Placement[]; edges: Edge[]; showMentions?:boolean; mentionStyle?:Stroke; canvasColor?:string; gridColor?:string; inbox?:{x:number;y:number} }
+export type FolderLayout='whiteboard'|'bookshelf';
+export type BookshelfView='table'|'gallery'|'kanban'|'timeline';
+export interface Bookshelf { path:string; revision:string; source:string }
+export interface Board { bookshelf?:Bookshelf; layout?:FolderLayout; path: string; folder: string; name: string; revision: string; cards: Placement[]; edges: Edge[]; showMentions?:boolean; mentionStyle?:Stroke; canvasColor?:string; gridColor?:string; inbox?:{x:number;y:number} }
 export type PropertyValue = string | number | boolean | null;
 export interface CardQuery {
   text?:string; folder?:string; recursive?:boolean; tag?:string; tagChildren?:boolean; backlinksTo?:string;
@@ -40,7 +43,7 @@ export interface RegisteredWorkspace {root:string;name:string;status:'available'
 export type WhiteboardInput = 'auto' | 'mouse' | 'trackpad';
 export interface PaletteColor {id:string;name:string;color:string}
 export interface DateDisplay {format:'full'|'short'|'mdy'|'dmy'|'ymd';timeFormat:'12'|'24';timeZone:string}
-export interface Preferences { accentColor?:string; cssSnippets?:string[]; arrangement?:import('./board-arrangement').ArrangementSettings; whiteboardText?:{fontSize?:FontSize;textColor?:string}; reading?:import('./reading').ReadingSettings; actionHub?:import('./action-hub').HubButton[]; keybindings?:import('./keybindings').Keybindings; graphMode?:import('./graph').GraphMode; features?:Partial<Record<CoreFeature,boolean>>; boardNavigation?:BoardNavigation; workspaceName?:string; journal?:JournalSettings; templates?:TemplateSettings; whiteboardName?:string; editor?:EditorSettings; cardFolder?:string; tagsFolder?:string; trashFolder?:string; query?:QueryPreferences; dateDisplay?:DateDisplay; tagColors?:Record<string,string>; palette?:PaletteColor[]; whiteboardInput?:WhiteboardInput; newSplitDirection?:'row'|'column'; docks?:Docks; documents?:DocumentsLayout; navigation?:Partial<Record<ModuleId,NavigationMemory>>; explorerMode?:'whiteboards'|'files'; theme: 'light' | 'dark' | 'system'; titlePlaceholder?:string; stem: string; starred: string[]; recent: string[]; icons: Record<string,string> }
+export interface Preferences { folderLayout?:FolderLayout; bookshelfView?:BookshelfView; includeSubfolders?:boolean; accentColor?:string; cssSnippets?:string[]; arrangement?:import('./board-arrangement').ArrangementSettings; whiteboardText?:{fontSize?:FontSize;textColor?:string}; reading?:import('./reading').ReadingSettings; actionHub?:import('./action-hub').HubButton[]; keybindings?:import('./keybindings').Keybindings; graphMode?:import('./graph').GraphMode; features?:Partial<Record<CoreFeature,boolean>>; boardNavigation?:BoardNavigation; workspaceName?:string; journal?:JournalSettings; templates?:TemplateSettings; whiteboardName?:string; editor?:EditorSettings; cardFolder?:string; tagsFolder?:string; trashFolder?:string; query?:QueryPreferences; dateDisplay?:DateDisplay; tagColors?:Record<string,string>; palette?:PaletteColor[]; whiteboardInput?:WhiteboardInput; newSplitDirection?:'row'|'column'; docks?:Docks; documents?:DocumentsLayout; navigation?:Partial<Record<ModuleId,NavigationMemory>>; explorerMode?:'whiteboards'|'files'; theme: 'light' | 'dark' | 'system'; titlePlaceholder?:string; stem: string; starred: string[]; recent: string[]; icons: Record<string,string> }
 export const TAG_FIELD_TYPES=['text','number','boolean','date','select','status','link'] as const;
 // Read old definitions without rewriting them just because they were opened.
 export const LEGACY_TAG_FIELD_TYPES=['multi-select','url','email','phone'] as const;
@@ -48,7 +51,7 @@ export type TagFieldType=typeof TAG_FIELD_TYPES[number]|typeof LEGACY_TAG_FIELD_
 export const STATUS_GROUPS=['todo','inProgress','done'] as const;
 export type TagDateRange={start:string;end:string};
 export type TagValue=string|number|boolean|string[]|TagDateRange|null;
-export interface TagField {optional?:boolean;key:string;type:TagFieldType;label?:string;description?:string;options?:string[];multiple?:boolean;statusGroups?:Record<typeof STATUS_GROUPS[number],string[]>;default?:TagValue}
+export interface TagField {optional?:boolean;key:string;type:TagFieldType;label?:string;description?:string;options?:string[];multiple?:boolean;statusColors?:Record<string,string>;statusGroups?:Record<typeof STATUS_GROUPS[number],string[]>;default?:TagValue}
 export interface TagInfo { body?:string; path:string;name:string;tag:string;revision:string;fields:TagField[];inherits:string[];propertiesCollapsed?:boolean;overrides:(Partial<TagField>&{key:string})[] }
 export interface ResolvedTagField extends TagField {propertyKey:string;sourceTag:string}
 export interface CardProperties {revision:string;properties:Record<string,unknown>}
@@ -95,10 +98,11 @@ export type Request =
   | { kind: 'preferences'; patch: Partial<Preferences>; compact?:true }
   | {kind:'ensureFolder';path:string}
   | {kind:'createEntry';folder:string;name:string;type:'file'|'folder'}
-  | { kind: 'createFolder'; parent: string; name?: string; position?:{x:number;y:number} }
+  | { kind:'openLayout';folder:string;layout:FolderLayout }
+  | { kind: 'createFolder'; layout?:FolderLayout; parent: string; name?: string; position?:{x:number;y:number} }
   | { kind: 'migrateRoot' }
   | { kind:'tagCards';tag:string;text?:string;offset?:number }
-  | { kind:'createTag';tag:string }
+  | { kind:'createTag';tag:string;fields?:TagField[] }
   | { kind:'saveTag';path:string;expected:string;fields:TagField[];inherits:string[];createParent?:string;propertiesCollapsed?:boolean }
   | { kind:'renameTagProperty';path:string;expected:string;key:string;name:string }
   | { kind:'cardProperties';path:string }
@@ -120,11 +124,12 @@ export type Request =
   | { kind:'moveViewCard';move:ViewCardMove }
   | { kind:'createViewCard';owner:ViewCardMove['owner'];view:string;choice:number;column?:string;date?:TagValue }
   | { kind:'placeCard';id:string;expected:string;board:string;boardExpected:string;x:number;y:number;mode:'move'|'reference'|'move-reference';source?:string;placement?:string }
-  | { kind:'viewCards';source:string;view:string;offset?:number }
+  | { kind:'viewCards';bookshelf?:string;search?:string;source:string;view:string;offset?:number }
   | { kind:'saveTagBody';path:string;expected:string;body:string }
   | { kind: 'queryTags'; text:string;exclude?:string[];limit?:number }
   | { kind: 'searchWorkspace'; text:string }
   | { kind: 'queryReferences';text:string;cardsOnly?:boolean;exclude?:string[] }
+  | {kind:'transferBlocks';value:BlockTransfer;expected:string;targetExpected:string}
   | {kind:'extractCardBlocks';path:string;expected:string;value:ExtractedBlocks;folder:string;boardExpected:string;x:number;y:number}
   | {kind:'extractAssetNote';path:string;expected:string;note:string;folder:string;boardExpected:string;x:number;y:number}
   | { kind: 'createSlipboxCard';name:string;board?:{folder:string;expected:string;x:number;y:number} }
@@ -140,10 +145,13 @@ export type Request =
 export interface AppLogoState {image:string;custom:boolean;style?:IconStyle;warning?:string}
 export interface AppLogoDraft {token:string;image:string;name:string}
 export interface AppSettings {hardwareAcceleration:boolean;restartRequired:boolean;warning?:string}
+export interface PluginInfo {id:string;name:string;version:string;folder:string;enabled:boolean;commands:{id:string;title:string}[]}
+export type PluginRequest={action:'list'|'install'}|{action:'enable'|'disable'|'remove';id:string}|{action:'run';id:string;command:string};
 export interface GraphicsDiagnostics {hardwareAcceleration:boolean|null;features:Record<string,string>|null;electron:string;chromium:string}
 export interface UpdateState {currentVersion:string;status:'idle'|'checking'|'up-to-date'|'available'|'downloading'|'ready'|'installing'|'error';canInstall:boolean;version?:string;progress?:number;message?:string;automaticDownloads?:boolean}
 export type WindowAction = 'close' | 'reload' | 'update';
 export interface Bridge {
+  setWindowTheme(theme:'light'|'dark'):Promise<void>;
   openExternal(url:string):Promise<void>;
   chooseReadingFiles(folder?:string,placement?:ReadingImport['placement']):Promise<{imports:(Mutation&{path:string})[];errors:string[]}>;
   importReading(value:ReadingImport):Promise<Mutation&{path:string}>;
@@ -154,6 +162,7 @@ export interface Bridge {
   attachmentData(path:string):Promise<Uint8Array>;
   relinkPdfSource(path:string,expected:string):Promise<Mutation|null>;
   setAutomaticDownloads(enabled:boolean):Promise<UpdateState>;
+  plugins(root:string,request:PluginRequest):Promise<{plugins:PluginInfo[];message?:string}>;
   cssSnippets(refresh?:boolean):Promise<{name:string;css:string;error?:string}[]>;
   importCssSnippets():Promise<void>;
   revealCssSnippets():Promise<void>;
@@ -207,4 +216,6 @@ export const DEFAULT_WHITEBOARD_NAME='A new board';
 export const COLLAPSED_CARD_HEIGHT=70;
 export function placementHeight(placement:Placement){return placement.collapsed?COLLAPSED_CARD_HEIGHT:placement.height;}
 
+export interface BlockInsertion {index:number;count:number;edge:'before'|'after';depth:number;nest:boolean;revision:string}
+export interface BlockTransfer {insertion?:BlockInsertion;from:string;to:string;copy:boolean;placement?:string;fragment?:{before:string;body:string;content:string;imageWidth?:number};x?:number;y?:number}
 export interface ExtractedBlocks {id:string;title:string;before:string;body:string;content:string}

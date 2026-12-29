@@ -5,7 +5,7 @@ import {validateActionHub} from '../action-hub';
 import {validateKeybindings} from '../keybindings';
 import {CORE_FEATURES} from '../features';
 import {validNotePath,validateTemplates,validateJournal} from '../journal';
-import {validateEditorSettings} from '../editor-settings';
+import {DEFAULT_COMMANDS,validateEditorSettings} from '../editor-settings';
 import {DEFAULT_QUERY_PREFERENCES} from '../view-block';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
@@ -27,6 +27,7 @@ export function validatePreferences(value: unknown): Preferences {
   if(p.cssSnippets!==undefined&&(!Array.isArray(p.cssSnippets)||p.cssSnippets.length>50||new Set(p.cssSnippets).size!==p.cssSnippets.length||p.cssSnippets.some(name=>typeof name!=='string'||!snippetName(name))))throw new Error('Invalid CSS snippets');
   for(const [key,folder] of [['slipbox',p.cardFolder],['tags',p.tagsFolder],['trash',p.trashFolder]])if(folder!==undefined&&!(key==='trash'&&folder==='.heavens-door/trash')&&!validNotePath(folder))throw new Error('Invalid feature folder');
   if(p.workspaceName!==undefined&&(typeof p.workspaceName!=='string'||!p.workspaceName.trim()||p.workspaceName.length>120))throw new Error('Invalid workspace name');
+  if(p.folderLayout!==undefined&&!['whiteboard','bookshelf'].includes(p.folderLayout)||p.bookshelfView!==undefined&&!['table','gallery','kanban','timeline'].includes(p.bookshelfView)||p.includeSubfolders!==undefined&&typeof p.includeSubfolders!=='boolean')throw new Error('Invalid folder settings');
   if(p.whiteboardName!==undefined&&(typeof p.whiteboardName!=='string'||!p.whiteboardName.trim()||p.whiteboardName.length>120||Buffer.byteLength(p.whiteboardName+'.whiteboard')>255||p.whiteboardName.startsWith('.')||/[<>:"/\\|?*]/.test(p.whiteboardName)||[...p.whiteboardName].some(c=>c.charCodeAt(0)<32)||/[. ]$/.test(p.whiteboardName)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p.whiteboardName)))throw new Error('Invalid new whiteboard name');
   if(p.titlePlaceholder!==undefined&&(typeof p.titlePlaceholder!=='string'||!p.titlePlaceholder.trim()||p.titlePlaceholder.length>120||/[\r\n]/.test(p.titlePlaceholder)))throw new Error('Invalid title placeholder');
   for (const list of [p.starred,p.recent]) if (!Array.isArray(list) || list.length > 1000 || list.some(x => typeof x !== 'string' || x.length > 2048)) throw new Error('Invalid saved navigation');
@@ -44,7 +45,12 @@ export function validatePreferences(value: unknown): Preferences {
     if(!n||typeof n!=='object'||!n.order||typeof n.order!=='object'||Array.isArray(n.order)||Object.keys(n.order).length>10000||Object.entries(n.order).some(([key,items])=>key.length>2048||!Array.isArray(items)||items.length>10000||new Set(items).size!==items.length||items.some(item=>typeof item!=='string'||item.length>2048))||n.systemCollapsed!==undefined&&typeof n.systemCollapsed!=='boolean'||n.showCards!==undefined&&(!n.showCards||typeof n.showCards!=='object'||Array.isArray(n.showCards)||Object.keys(n.showCards).length>10000||Object.entries(n.showCards).some(([path,on])=>path!==''&&!validNotePath(path)||typeof on!=='boolean')))throw new Error('Invalid board navigation');
   }
   if(p.reading!==undefined&&(!p.reading||!validNotePath(p.reading.folder)))throw new Error('Invalid Inbox folder.');
-  if(p.editor!==undefined)validateEditorSettings(p.editor);
+  if(p.editor!==undefined){
+    validateEditorSettings(p.editor);
+    if(!p.editor.commands.some(c=>c.id==='math'||c.action==='math')&&p.editor.commands.length<100&&!p.editor.mathCommandInstalled){
+      p.editor={...p.editor,commands:[...p.editor.commands,DEFAULT_COMMANDS.find(c=>c.id==='math')!],mathCommandInstalled:true};
+    }
+  }
   if(p.templates!==undefined)validateTemplates(p.templates);
   if(p.journal!==undefined)validateJournal(p.journal);
   if(p.dateDisplay!==undefined)validateDateDisplay(p.dateDisplay);
@@ -56,7 +62,7 @@ export function validatePreferences(value: unknown): Preferences {
     if(!p.navigation||typeof p.navigation!=='object'||Array.isArray(p.navigation))throw new Error('Invalid module navigation');
     for(const [id,v] of Object.entries(p.navigation))if(!MODULE_IDS.includes(id as typeof MODULE_IDS[number])||!v||typeof v!=='object'||Array.isArray(v)||v.expanded!==undefined&&(!Array.isArray(v.expanded)||v.expanded.length>10000||v.expanded.some(p=>typeof p!=='string'||p.length>2048))||v.search!==undefined&&(typeof v.search!=='string'||v.search.length>2048)||v.scroll!==undefined&&(!Number.isFinite(v.scroll)||v.scroll<0))throw new Error('Invalid module navigation');
   }
-  return {accentColor:p.accentColor,cssSnippets:p.cssSnippets,arrangement:p.arrangement,whiteboardText:p.whiteboardText&&{fontSize:p.whiteboardText.fontSize,textColor:p.whiteboardText.textColor},reading:p.reading,actionHub:p.actionHub,keybindings:p.keybindings,graphMode:p.graphMode,tagsFolder:p.tagsFolder,trashFolder:p.trashFolder,features:p.features,boardNavigation:p.boardNavigation,workspaceName:p.workspaceName,journal:p.journal,templates:p.templates,whiteboardName:p.whiteboardName??DEFAULT_WHITEBOARD_NAME,editor:p.editor,cardFolder:p.cardFolder??DEFAULT_CARD_FOLDER,query:p.query??{...DEFAULT_QUERY_PREFERENCES},dateDisplay:p.dateDisplay,tagColors:p.tagColors,palette:p.palette,whiteboardInput:p.whiteboardInput??'auto',newSplitDirection:p.newSplitDirection??'row',docks:p.docks,documents:p.documents,navigation:p.navigation,explorerMode:p.explorerMode??'whiteboards',theme:p.theme,stem:p.stem,titlePlaceholder:p.titlePlaceholder??DEFAULT_TITLE_PLACEHOLDER,starred:p.starred,recent:p.recent.slice(0,30),icons:p.icons};
+  return {folderLayout:p.folderLayout,bookshelfView:p.bookshelfView,includeSubfolders:p.includeSubfolders,accentColor:p.accentColor,cssSnippets:p.cssSnippets,arrangement:p.arrangement,whiteboardText:p.whiteboardText&&{fontSize:p.whiteboardText.fontSize,textColor:p.whiteboardText.textColor},reading:p.reading,actionHub:p.actionHub,keybindings:p.keybindings,graphMode:p.graphMode,tagsFolder:p.tagsFolder,trashFolder:p.trashFolder,features:p.features,boardNavigation:p.boardNavigation,workspaceName:p.workspaceName,journal:p.journal,templates:p.templates,whiteboardName:p.whiteboardName??DEFAULT_WHITEBOARD_NAME,editor:p.editor,cardFolder:p.cardFolder??DEFAULT_CARD_FOLDER,query:p.query??{...DEFAULT_QUERY_PREFERENCES},dateDisplay:p.dateDisplay,tagColors:p.tagColors,palette:p.palette,whiteboardInput:p.whiteboardInput??'auto',newSplitDirection:p.newSplitDirection??'row',docks:p.docks,documents:p.documents,navigation:p.navigation,explorerMode:p.explorerMode??'whiteboards',theme:p.theme,stem:p.stem,titlePlaceholder:p.titlePlaceholder??DEFAULT_TITLE_PLACEHOLDER,starred:p.starred,recent:p.recent.slice(0,30),icons:p.icons};
 }
 // Read what this version understands without making optional settings a workspace gate.
 export function loadPreferences(value:unknown,onIssue?:(message:string)=>void):Preferences {

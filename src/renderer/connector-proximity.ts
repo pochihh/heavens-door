@@ -4,8 +4,14 @@ export const CONNECTOR_RADIUS=320;
 export const CONNECTOR_HIT_RADIUS=20;
 export interface Connector extends Point {key:string;card:Placement;side:AnchorSide;edge?:Edge;endpoint?:'from'|'to'}
 export function connectorScene(cards:Placement[],heightOf:(card:Placement)=>number){
- const rects=cards.map(card=>({card,height:heightOf(card)}));
- return {rects,points:rects.flatMap(({card,height})=>sides.map(side=>({...anchor(card,side,height),key:card.id+':'+side,card,side})))};
+ const rects=[],points:Connector[]=[];
+ for(const card of cards){
+  const height=heightOf(card);
+  // The open interior must neither block other anchors nor catch loose edges.
+  if(card.object?.type!=='frame')rects.push({card,height});
+  for(const side of sides)points.push({...anchor(card,side,height),key:card.id+':'+side,card,side});
+ }
+ return {rects,points};
 }
 export function nearbyConnectors(points:Connector[],cursor:Point,skip?:string){
  const radius=CONNECTOR_RADIUS,radius2=radius*radius,found:{point:Connector;strength:number}[]=[];

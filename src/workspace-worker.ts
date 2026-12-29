@@ -63,10 +63,11 @@ async function dispatch(request: Request) {
     case 'readingFeeds':return workspace.readingFeeds();
     case 'saveReadingFeeds':string(request.source);return workspace.saveReadingFeeds(request.source,request.expected);
     case 'preferences': return request.compact===true?workspace.setPreferences(request.patch,true):workspace.setPreferences(request.patch);
-    case 'createFolder': string(request.parent); if(request.name!==undefined)string(request.name); return workspace.createFolder(request.parent,request.name,request.position);
+    case 'openLayout': string(request.folder); return workspace.openLayout(request.folder,request.layout);
+    case 'createFolder': string(request.parent); if(request.name!==undefined)string(request.name); return workspace.createFolder(request.parent,request.name,request.position,request.layout);
     case 'migrateRoot': return workspace.migrateRoot();
     case 'tagCards': string(request.tag); return workspace.tagCards(request.tag,request.text,request.offset);
-    case 'createTag': string(request.tag);return workspace.createTag(request.tag);
+    case 'createTag': string(request.tag);return workspace.createTag(request.tag,request.fields);
     case 'saveTag': string(request.path);string(request.expected);if(request.createParent!==undefined)string(request.createParent);return workspace.saveTag(request.path,request.expected,request.fields,request.inherits,request.createParent,request.propertiesCollapsed);
     case 'renameTagProperty': string(request.path);string(request.expected);string(request.key);string(request.name);return workspace.renameTagProperty(request.path,request.expected,request.key,request.name);
     case 'cardProperties': string(request.path);return workspace.cardProperties(request.path);
@@ -139,6 +140,7 @@ async function dispatch(request: Request) {
     case 'searchWorkspace': string(request.text);return workspace.searchWorkspace(request.text);
     case 'queryReferences': string(request.text);return workspace.queryReferences(request.text,request.cardsOnly,request.exclude);
     case 'convertTopic':string(request.path);string(request.expected);if(Array.isArray(request.placement)){if(request.placement.length>10000)throw new Error(ui.errors.invalidRequestValue);request.placement.forEach(string);}else string(request.placement);return workspace.convertTopic(request.path,request.expected,request.placement);
+    case 'transferBlocks': return workspace.transferBlocks(request.value,request.expected,request.targetExpected);
     case 'extractCardBlocks': return workspace.extractCardBlocks(request.path,request.expected,request.value,request.folder,request.boardExpected,request.x,request.y);
     case 'extractAssetNote': return workspace.extractAssetNote(request.path,request.expected,request.note,request.folder,request.boardExpected,request.x,request.y);
     case 'createSlipboxCard': string(request.name);return workspace.createSlipboxCard(request.name,request.board);
@@ -148,7 +150,7 @@ async function dispatch(request: Request) {
     case 'placeCard': string(request.id);string(request.expected);string(request.board);string(request.boardExpected);return workspace.placeCard(request.id,request.expected,request.board,request.boardExpected,request.x,request.y,request.mode,request.source,request.placement);
     case 'createViewCard': return workspace.createViewCard(request.owner,request.view,request.choice,request.column,request.date);
     case 'moveViewCard': return workspace.moveViewCard(request.move);
-    case 'viewCards': return workspace.viewCards(request.source,request.view,request.offset);
+    case 'viewCards': return workspace.viewCards(request.source,request.view,request.offset,request.bookshelf,request.search);
     case 'saveTagBody': string(request.path);string(request.expected);return workspace.saveTagBody(request.path,request.expected,request.body);
     case 'checkpoint': string(request.label); await workspace.history.checkpoint(request.label); return workspace.history.list();
     case 'history': return workspace.history.list(request.limit);

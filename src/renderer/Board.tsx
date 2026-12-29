@@ -1,3 +1,4 @@
+import {fontSizeCSS} from '../font-size';
 import {clampCamera} from '../board-camera';
 import {arrangeBoard,prepareArrangement,fitPlacementSize,DEFAULT_ARRANGEMENT,type ArrangementAction,type ArrangementBox} from '../board-arrangement';
 import {BOARD_PREVIEW_INVALIDATED} from './board-preview-store';
@@ -95,13 +96,13 @@ interface Props {
   onPlaceReference?:(id:string,x:number,y:number)=>Promise<void>;onCreateReference?:(name:string,x:number,y:number)=>Promise<void>;
   onRename?:(id:string,stem:string)=>Promise<void>;
   board: Board; cards: CardInfo[]; onSave: (board: Board, label: string, base: Board) => void | Promise<void>;
-  onOpen: (path: string) => void; onCreate: (x: number, y: number) => void; onCreateBoard?:(x:number,y:number)=>void;
+  onOpen: (path: string) => void; onCreate: (x: number, y: number) => void; onCreateBoard?:(x:number,y:number,type:import('../shared').FolderLayout)=>void;
   onTitleDone?:()=>void;draft?: { card: Card; body: string } | null; onEdit?: (body: string,label?:string) => void; onFinish?: () => void; cardDetails?: ReactNode;
 }
 interface Gesture {
   type: 'pan' | 'move' | 'resize' | 'select'; ids: string[]; x: number; y: number; pointerId: number;
   board: Board; camera: Camera; rect: DOMRect; button:number; additive: boolean; initialSelection: string[]; initialEdges:string[];
-  moved: boolean; document?:DocumentDrag|null; placements?:Map<string,Placement>; movingEdges?:Edge[]; resizeHeight?:number; editOnClick?: {id:string;focus:EditorFocus};
+  moved: boolean; frameTitle?:string; document?:DocumentDrag|null; placements?:Map<string,Placement>; movingEdges?:Edge[]; resizeHeight?:number; editOnClick?: {id:string;focus:EditorFocus};
 }
 const editable = (target: EventTarget | null) => target instanceof HTMLElement && !!target.closest('input,textarea,select,[contenteditable="true"]');
 
@@ -176,6 +177,14 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
     cache.current.set(draft.card.path,{revision:draft.card.revision,html});
   },[draft?.card.path,draft?.card.revision,draft?.body]);
   const active = current.cards.find(p => !p.collapsed && p.id === editingPlacement && p.cardId === draft?.card.id) ?? current.cards.find(p => !p.collapsed && p.cardId === draft?.card.id);
+  const shelfCards=useMemo(()=>{
+    const groups=new Map(boards.filter(b=>b.layout==='bookshelf').map(b=>[b.folder,[] as Placement[]]));
+    if(groups.size)for(const card of cards){
+      const folder=portable(card.path).split('/').slice(0,-1).join('/');
+      groups.get(folder)?.push({cardId:card.id,id:card.path,x:0,y:0,width:0,height:0});
+    }
+    return groups;
+  },[boards,cards]);
   const boardLookup = useMemo(() => new Map(boards.map(b => [b.folder, b])), [boards]);
   const branchEnds=useMemo(()=>new Map(current.edges.filter(e=>e.kind==='branch').map(e=>[e.to,e.toSide??opposite[e.fromSide??'right']])),[current.edges]);
   const xOf=(p:Placement)=>objectPreview?.id===p.id&&objectPreview.x!==undefined?objectPreview.x:p.x;
@@ -302,7 +311,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
       if(surface)promoteAt(e.clientX,e.clientY,true);
       const receiver=viewport.current!.ownerDocument.elementsFromPoint?.(e.clientX,e.clientY).find(node=>node instanceof HTMLElement&&node.closest('[data-placement]'));
       const placement=receiver?.closest<HTMLElement>('[data-placement]'),edge=handle.dataset.edgeId&&current.edges.find(edge=>edge.id===handle.dataset.edgeId),owner=edge?edge[handle.dataset.edgeEndpoint as 'from'|'to']:handle.dataset.anchorCard;
-      if(receiver&&placement&&(!edge||owner!==placement.dataset.placement)){
+      if(receiver&&placement&&!receiver.matches('.frame-side')&&(!edge||owner!==placement.dataset.placement)){
         const rect=placement.getBoundingClientRect();
         // A cursor hint can be one frame old; covered content wins at the actual press position.
         if(e.clientX>rect.left+1&&e.clientX<rect.right-1&&e.clientY>rect.top+1&&e.clientY<rect.bottom-1){relayPointer(e,receiver);return;}
@@ -348,6 +357,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
     onFinish?.();
     const ids = selected.includes(id) ? selected : [id];
     setSelected(ids); begin(e, 'move', ids);
+    if((e.target as Element).closest('.frame-title'))gesture.current!.frameTitle=id;
     // Like obsidian-whiteboard: a press is a pending drag; edit only on a quiet release.
     if((body||lookup.get(latest.current.board.cards.find(p=>p.id===id)?.cardId??'')?.source?.type==='web')&&selected.length<2)gesture.current!.editOnClick={id,focus:{x:e.clientX,y:e.clientY,scrollTop:body?.scrollTop??0,append}};
   }
@@ -356,7 +366,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
     const width = Math.abs(x - g.x), height = Math.abs(y - g.y);
     Object.assign(selectionBox.current!.style, { display: 'block', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
     const a = (left - g.camera.x) / g.camera.zoom, b = (top - g.camera.y) / g.camera.zoom;
-    const ids = g.board.cards.filter(p => p.x <= a + width / g.camera.zoom && p.x + widthOf(p) >= a && p.y <= b + height / g.camera.zoom && p.y + heightOf(p) >= b).map(p => p.id);
+    const ids = g.board.cards.filter(p => !(p.object?.type==='frame'&&a>p.x&&b>p.y&&a+width/g.camera.zoom<p.x+p.width&&b+height/g.camera.zoom<p.y+p.height)&&p.x <= a + width / g.camera.zoom && p.x + widthOf(p) >= a && p.y <= b + height / g.camera.zoom && p.y + heightOf(p) >= b).map(p => p.id);
     const next = g.additive ? [...new Set([...g.initialSelection, ...ids])] : ids;
     setSelected(previous => previous.length === next.length && previous.every((id, i) => id === next[i]) ? previous : next);
     const edges=g.board.edges.filter(edge=>{
@@ -371,6 +381,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
     const ids=new Set(g.ids),items=g.board.cards.filter(p=>ids.has(p.id)),p=items[0];if(g.type!=='move'||!p)return g.document=null;
     const left=Math.min(...items.map(p=>p.x)),top=Math.min(...items.map(p=>p.y));
     return g.document={key:p.folder?'board:'+p.folder:'card:'+p.cardId,path:p.folder??lookup.get(p.cardId)?.path,source:board.folder,placement:p.id,
+      imagePlacement:items.length===1&&p.object?.type==='image'&&p.object.html.includes('<img')?p.id:undefined,
       selection:{ids:g.ids,folders:items.flatMap(p=>p.folder?[p.folder]:[]),board:g.board,offset:{x:(g.x-g.rect.left-g.camera.x)/g.camera.zoom-left,y:(g.y-g.rect.top-g.camera.y)/g.camera.zoom-top}}};
   }
   function selectionPhantom(g:Gesture){
@@ -475,7 +486,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
       });
     }
   }
-  function end(e: Pick<globalThis.PointerEvent, 'clientX' | 'clientY' | 'pointerId'>) {
+  function end(e: Pick<globalThis.PointerEvent, 'clientX' | 'clientY' | 'pointerId' | 'altKey'>) {
     const g = gesture.current; if (!g || g.pointerId !== e.pointerId) return;
     const moved = g.moved || Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) > 3;
     if (g.type === 'pan') {
@@ -488,12 +499,13 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
       const next=movedBoard(g,e.clientX,e.clientY);
       if(g.type==='move')next.cards=[...next.cards.filter(p=>!g.ids.includes(p.id)),...next.cards.filter(p=>g.ids.includes(p.id))];
       const drag=draggedDocument(g),source=viewport.current?.querySelector<HTMLElement>('[data-placement="'+g.ids[0]+'"]'),r=viewport.current!.getBoundingClientRect();
-      const dropped=drag&&dropDocumentAt(drag,e.clientX,e.clientY,source??undefined),inside=!r.width||!r.height||e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;
+      const dropped=drag&&dropDocumentAt({...drag,copy:e.altKey},e.clientX,e.clientY,source??undefined),inside=!r.width||!r.height||e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom;
       if(!dropped&&(inside||g.type==='resize'))save(next, g.type === 'move' ? ui.history.moveCards : ui.history.resizeCard, g.board);
     }
     cancel();
     if (viewport.current!.hasPointerCapture(e.pointerId)) viewport.current!.releasePointerCapture(e.pointerId);
     if(g.type==='pan'&&g.button===2&&!moved)openCanvasMenu(e.clientX,e.clientY);
+    if(!moved&&g.frameTitle){setSelected([g.frameTitle]);setEditingObject(g.frameTitle);}
     if(!moved&&g.editOnClick){
       const {id,focus}=g.editOnClick,placement=current.cards.find(p=>p.id===id),card=placement&&lookup.get(placement.cardId);
       if(card){
@@ -576,9 +588,9 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
         ...(onDelete?[{label:ui.card.delete,icon:'trash' as const,danger:true,separatorBefore:true,run:()=>{void deleteSelection([p.id],[]);}}]:[])
       ]});return;
     }
-    if(p.object){setMenu({anchor,placementId:p.id,label:readingText.objectActions,x,y,actions:[...styles,...(p.object.type==='text'?[{label:topicText.edit,icon:'edit' as const,run:()=>editText(p.id)},{label:topicText.child,hint:topicText.childKey,icon:'branch' as const,run:()=>addRelatedTopic(p.id,'child')},{label:topicText.sibling,hint:topicText.siblingKey,icon:'plus' as const,run:()=>addRelatedTopic(p.id,'sibling')},...(onConvertTopics?[{label:topicText.convert,icon:'note' as const,separatorBefore:true,run:()=>{void convertTopics([p.id]);}}]:[])]:[]),{label:readingText.duplicate,icon:'copy',run:()=>save({...current,cards:[...current.cards,{...p,id:crypto.randomUUID(),x:p.x+24,y:p.y+24}]},'Duplicate object')},{label:readingText.delete,icon:'trash',danger:true,run:()=>{void deleteSelection([p.id],[]);}}]});return;}
+    if(p.object){setMenu({anchor,placementId:p.id,label:readingText.objectActions,x,y,actions:[...styles,...(p.object.type==='frame'?[{label:ui.whiteboard.renameFrame,icon:'edit' as const,hint:ui.whiteboard.renameFrameHint,run:()=>setEditingObject(p.id)},...(onStyle?[{label:tooltips.edges.showStyle,icon:'art' as const,run:onStyle}]:[])]:[]),...(p.object.type==='text'?[{label:topicText.edit,icon:'edit' as const,run:()=>editText(p.id)},{label:topicText.child,hint:topicText.childKey,icon:'branch' as const,run:()=>addRelatedTopic(p.id,'child')},{label:topicText.sibling,hint:topicText.siblingKey,icon:'plus' as const,run:()=>addRelatedTopic(p.id,'sibling')},...(onConvertTopics?[{label:topicText.convert,icon:'note' as const,separatorBefore:true,run:()=>{void convertTopics([p.id]);}}]:[])]:[]),{label:readingText.duplicate,icon:'copy',run:()=>save({...current,cards:[...current.cards,{...p,id:crypto.randomUUID(),x:p.x+24,y:p.y+24}]},'Duplicate object')},{label:readingText.delete,icon:'trash',danger:true,run:()=>{void deleteSelection([p.id],[]);}}]});return;}
     setMenu({anchor,placementId:p.id,label:p.folder?ui.whiteboard.whiteboardActions:ui.whiteboard.cardActions,x,y,actions:p.folder?
-      [...styles,{label:ui.whiteboard.openWhiteboard,icon:'map',run:()=>onOpenFolder?.(p.folder!)},{label:ui.common.openInNewTab,icon:'external',run:()=>onOpenFolder?.(p.folder!,'new')},{label:ui.common.openInAnotherTabGroup,icon:'splitRight',run:()=>onOpenFolder?.(p.folder!,'other')},...(onDelete?[{label:ui.whiteboard.delete,icon:'trash' as const,danger:true,separatorBefore:true,run:()=>{void deleteSelection([p.id],[]);}}]:[])]:
+      [...styles,{label:shelfCards.has(p.folder!)?ui.folders.openBookshelf:ui.whiteboard.openWhiteboard,icon:shelfCards.has(p.folder!)?'book':'map',run:()=>onOpenFolder?.(p.folder!)},{label:ui.common.openInNewTab,icon:'external',run:()=>onOpenFolder?.(p.folder!,'new')},{label:ui.common.openInAnotherTabGroup,icon:'splitRight',run:()=>onOpenFolder?.(p.folder!,'other')},...(onDelete?[{label:boardLookup.get(p.folder!)?.bookshelf?ui.folders.deleteFolder:ui.whiteboard.delete,icon:'trash' as const,danger:true,separatorBefore:true,run:()=>{void deleteSelection([p.id],[]);}}]:[])]:
       [...styles,...(lookup.has(p.cardId)&&addTagActions?[{label:ui.tags.add,icon:'tag' as const,submenu:addTagActions(lookup.get(p.cardId)!)}]:[]),...(lookup.has(p.cardId)&&onOpenCard?[{label:ui.common.openInPopup,icon:'popup' as const,run:()=>onOpenCard(p.cardId,'popup')},{label:ui.common.openInSameTab,icon:'external' as const,run:()=>onOpenCard(p.cardId,'same')},{label:ui.common.openInNewTab,icon:'window' as const,run:()=>onOpenCard(p.cardId,'new')},{label:ui.common.openInAnotherTabGroup,icon:'splitRight' as const,run:()=>onOpenCard(p.cardId,'other')}]:[]),{label:ui.whiteboard.autoHeight,separatorBefore:!!onOpenCard,checked:autoHeight(p),checkType:'checkbox',run:()=>{
         save({...current,cards:current.cards.map(card=>card.id===p.id?{...card,autoHeight:!autoHeight(p),height:expandedHeight(p)}:card)},autoHeight(p)?ui.history.useFixedCardHeight:ui.history.useAutoCardHeight);
       }},...(!lookup.has(p.cardId)||parent(lookup.get(p.cardId)!.path)!==portable(board.folder)?[{label:ui.whiteboard.removeReference,danger:true,run:()=>removeReference(p)}]:[]),
@@ -590,8 +602,14 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
     onFinish?.();
     setMenu({label:ui.whiteboard.canvasActions,x:clientX,y:clientY,actions:[
       {label:ui.common.newCard,icon:'note',run:()=>onCreate(x,y)},
-      {label:ui.common.newWhiteboard,icon:'map',run:()=>onCreateBoard?.(x,y)},
+      {label:ui.common.newWhiteboard,icon:'map',run:()=>onCreateBoard?.(x,y,'whiteboard')},
+      {label:ui.folders.newBookshelf,icon:'book',run:()=>onCreateBoard?.(x,y,'bookshelf')},
       {label:topicText.new,icon:'text',run:()=>addTopic(x,y)},
+      {label:ui.whiteboard.newFrame,icon:'frame',run:()=>{
+        const id=crypto.randomUUID(),base=pendingSave.current??current;
+        save({...base,cards:[...base.cards,{id,cardId:'',x,y,width:680,height:420,object:{type:'frame',title:ui.whiteboard.frame}}]},ui.whiteboard.newFrame,base);
+        setSelected([id]);setSelectedEdges([]);setEditingObject(id);
+      }},
       ...(onAttachPdf?[{label:readingText.attachPdf,icon:'file' as const,run:()=>{void onAttachPdf(undefined,x,y).catch(error=>setObjectError(String(error)));}}]:[]),
       {label:readingText.imageOrFigure,icon:'image',run:()=>addImagePlaceholder(x,y)},
       ...(onPlaceReference?[{label:ui.references.add,icon:'link' as const,run:()=>{setReferenceError('');setReference({x,y,screenX:clientX,screenY:clientY});}}]:[]),
@@ -689,11 +707,18 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
   // ponytail: cold opens measure that column once; persist a size cache if much larger boards need it.
   const simpleDetail=view.zoom<.08;
   const sceneEntries=useMemo(()=>new WeakMap<Placement,SceneEntry>(),[cards,boards,measuredHeights,objectPreview,theme,simpleDetail]);
-  const scene=useMemo(()=>current.cards.map(p=>{const cached=sceneEntries.get(p);if(cached)return cached;const entry={id:p.id,simple:simpleDetail&&(p.object?.type==='text'||!!p.folder||!p.object&&lookup.get(p.cardId)?.source?.type!=='pdf'&&!autoHeight(p)),measured:!naturalHeight(p)||!!measuredHeight(p)||!!p.collapsed,x:xOf(p),y:p.y,width:!p.collapsed&&lookup.get(p.cardId)?.source?.type==='pdf'?measuredHeights[heightKey(p)]?.width??p.width:widthOf(p),height:heightOf(p),placement:p,fill:p.object||p.folder?p.fillColor:cardFill(lookup.get(p.cardId),p),title:p.object?.type==='text'?p.object.text:p.folder?boardLookup.get(p.folder)?.name??p.folder:lookup.get(p.cardId)?.title??lookup.get(p.cardId)?.name??'',revision:theme+':'+JSON.stringify({...p,x:undefined,y:undefined,pdf:p.pdf?.expanded?{...p.pdf,page:undefined}:p.pdf})+':'+(lookup.get(p.cardId)?.revision??'')+':'+(p.folder?boardLookup.get(p.folder)?.revision:'')+':'+widthOf(p)+':'+heightOf(p)} satisfies SceneEntry;sceneEntries.set(p,entry);return entry;}),[current,sceneEntries]);
+  // Frames stay hollow at every zoom. Exclude them from bitmap capture and overlap promotion.
+  const scene=useMemo(()=>current.cards.filter(p=>p.object?.type!=='frame').map(p=>{const cached=sceneEntries.get(p);if(cached)return cached;const entry={id:p.id,simple:simpleDetail&&(p.object?.type==='text'||!!p.folder||!p.object&&lookup.get(p.cardId)?.source?.type!=='pdf'&&!autoHeight(p)),measured:!naturalHeight(p)||!!measuredHeight(p)||!!p.collapsed,x:xOf(p),y:p.y,width:!p.collapsed&&lookup.get(p.cardId)?.source?.type==='pdf'?measuredHeights[heightKey(p)]?.width??p.width:widthOf(p),height:heightOf(p),placement:p,fill:p.object||p.folder?p.fillColor:cardFill(lookup.get(p.cardId),p),title:p.object?.type==='text'?p.object.text:p.folder?boardLookup.get(p.folder)?.name??p.folder:lookup.get(p.cardId)?.title??lookup.get(p.cardId)?.name??'',revision:theme+':'+JSON.stringify({...p,x:undefined,y:undefined,pdf:p.pdf?.expanded?{...p.pdf,page:undefined}:p.pdf})+':'+(lookup.get(p.cardId)?.revision??'')+':'+(p.folder?boardLookup.get(p.folder)?.revision:'')+':'+widthOf(p)+':'+heightOf(p)} satisfies SceneEntry;sceneEntries.set(p,entry);return entry;}),[current,sceneEntries]);
   const placementsOrder=useMemo(()=>new Map(current.cards.map((p,i)=>[p.id,i])),[current.cards]);
   const sceneIndex=useMemo(()=>new SceneIndex(scene),[scene]);
-  const geometryCache=useRef(new WeakMap<SceneEntry,Placement>());
-  const geometries=useMemo(()=>scene.map(entry=>{let value=geometryCache.current.get(entry);if(!value){value=geometryCard(entry.placement);geometryCache.current.set(entry,value);}return value;}),[scene]);
+  // Hollow frames participate in edge geometry even though they have no bitmap.
+  const geometryCache=useMemo(()=>new WeakMap<Placement,Placement>(),[sceneEntries]);
+  const geometries=useMemo(()=>current.cards.map(p=>{
+    if(p.object?.type==='frame')return p;
+    let value=geometryCache.get(p);
+    if(!value){value=geometryCard(p);geometryCache.set(p,value);}
+    return value;
+  }),[current.cards,geometryCache]);
   const retainedEdges=useMemo(()=>sceneEdges(current.edges,geometries,geometryHeight,measurementKey),[scene]);
   const connectors=useMemo(()=>connectorScene(geometries,geometryHeight),[geometries,scene]);
   const retainedView=sceneViewport(view,size.width,size.height,160),density=viewportPreviewDensity(view.zoom,window.devicePixelRatio||1,size.width,size.height);
@@ -726,7 +751,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
     };
     timer=setTimeout(()=>{void capture();},180);return()=>{cancelled=true;clearTimeout(timer);};
   },[surface,scene,live,readyLive,contentVersion,density]);
-  const visible = surface?current.cards.filter(p=>live.has(p.id)||preparingIds.has(p.id)):current.cards.filter(p => p.id === editingObject || p.id === active?.id || gesture.current?.ids.includes(p.id) || isVisible({...p,x:xOf(p),width:widthOf(p)}, view, size.width, size.height, Math.max(size.width, size.height), naturalHeight(p)&&!p.collapsed&&measuredHeight(p)===undefined?Infinity:heightOf(p)));
+  const visible = surface?current.cards.filter(p=>p.object?.type==='frame'?editingObject===p.id||dragged.includes(p.id)||isVisible(p,view,size.width,size.height):live.has(p.id)||preparingIds.has(p.id)):current.cards.filter(p => p.id === editingObject || p.id === active?.id || gesture.current?.ids.includes(p.id) || isVisible({...p,x:xOf(p),width:widthOf(p)}, view, size.width, size.height, Math.max(size.width, size.height), naturalHeight(p)&&!p.collapsed&&measuredHeight(p)===undefined?Infinity:heightOf(p)));
   const measuredIds=visible.filter(p=>p.collapsed||naturalHeight(p)).map(p=>heightKey(p)+':'+heightSignature(p)).join(',');
   useLayoutEffect(()=>{
     const nodes=[...world.current!.querySelectorAll<HTMLElement>('.board-placement.collapsed:not([data-overview]),.board-placement.auto-height:not([data-overview])')];
@@ -750,7 +775,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
     {objectError&&<p className="editor-image-error" role="alert">{objectError}</p>}
     <div className={"canvas"+(imageDrop?" document-drop-target":"")} data-drop-folder={board.folder} data-drop-kind="board" data-drop-name={board.name} data-navigation="obsidian" ref={viewport} tabIndex={0} aria-label={ui.whiteboard.whiteboardCanvas}
       onPaste={e=>{if(e.defaultPrevented||!acceptsImage(e.target))return;const files=imageFiles(e.clipboardData),url=files.length?undefined:imageTransferUrl(e.clipboardData);if(!files.length&&!url)return;e.preventDefault();void addImages(files,imagePosition(),url);}}
-      onDragOver={e=>{if(!acceptsImage(e.target)||(e.target as HTMLElement).closest('.editor-image'))return;if([...e.dataTransfer.items].some(item=>item.kind==='file'&&(!item.type||item.type.startsWith('image/')||!!onAttachPdf&&item.type==='application/pdf'))||e.dataTransfer.types.includes('text/html')||e.dataTransfer.types.includes('text/uri-list')){e.preventDefault();e.dataTransfer.dropEffect='copy';setImageDrop(true);}}}
+      onDragOver={e=>{if(!acceptsImage(e.target)||(e.target as HTMLElement).closest('.image-placeholder'))return;if([...e.dataTransfer.items].some(item=>item.kind==='file'&&(!item.type||item.type.startsWith('image/')||!!onAttachPdf&&item.type==='application/pdf'))||e.dataTransfer.types.includes('text/html')||e.dataTransfer.types.includes('text/uri-list')){e.preventDefault();e.dataTransfer.dropEffect='copy';setImageDrop(true);}}}
       onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setImageDrop(false);}}
       onDropCapture={()=>setImageDrop(false)} onDrop={e=>{setImageDrop(false);if(e.defaultPrevented||!acceptsImage(e.target))return;const pdfs=[...e.dataTransfer.files].filter(file=>file.type==='application/pdf'||/\.pdf$/i.test(file.name));if(pdfs.length&&onAttachPdf){e.preventDefault();e.stopPropagation();const point=imagePosition(e.clientX,e.clientY);void onAttachPdf(pdfs,point.x,point.y).catch(error=>setObjectError(String(error)));return;}const files=imageFiles(e.dataTransfer),url=files.length?undefined:imageTransferUrl(e.dataTransfer);if(!files.length&&!url)return;e.preventDefault();e.stopPropagation();void addImages(files,imagePosition(e.clientX,e.clientY),url);}}
       data-renderer={surface?'retained':'dom'} onPointerLeave={()=>{if(!gesture.current){clearTimeout(hoverPending.current?.timer);hoverPending.current=undefined;setHovered('');setHoveredEdge('');}}} onDragOverCapture={e=>{if(surface)promoteAt(e.clientX,e.clientY,true);}} onPointerDownCapture={capture} onContextMenu={e=>{
@@ -761,7 +786,8 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
         if(!e.defaultPrevented&&enabled&&!editable(e.target)&&!(e.target as HTMLElement).closest('button,a,select')&&selected.length===1&&!e.metaKey&&!e.ctrlKey&&!e.altKey){
           const p=current.cards.find(p=>p.id===selected[0]);if(p){
             const composing=e.nativeEvent.isComposing||e.keyCode===229||e.key==='Process'||e.key==='Dead';
-            if(p.object?.type==='text'&&(e.key==='F2'||e.key===' '||[...e.key].length===1||composing)){
+            if(p.object?.type==='frame'&&e.key==='F2'){e.preventDefault();setEditingObject(p.id);return;}
+          if(p.object?.type==='text'&&(e.key==='F2'||e.key===' '||[...e.key].length===1||composing)){
               if(!composing)e.preventDefault();e.stopPropagation();if(!e.repeat)flushSync(()=>editText(p.id,e.key==='F2'||e.key===' '?undefined:composing?'':e.key));return;
             }
             if(composing)return;
@@ -786,16 +812,34 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
           selectedCards={[...new Set([...selected,...(active?[active.id]:[])])]} selectedEdges={selectedEdges} onSelect={selectEdges} onSave={(next,label)=>save({...next,cards:current.cards},label)} styleActions={id=>styleActions([], [id])} onFinish={()=>onFinish?.()} onStyle={()=>onStyle?.()}/>
       <div className="board-world" ref={world}>
         {visible.map(p => {
+          if(p.object?.type==='frame'){
+            const object=p.object,title=object.title||ui.whiteboard.frame;
+            return <article key={p.id} data-placement={p.id} className={'board-placement board-frame'+(selected.includes(p.id)?' selected':'')+(dragged.includes(p.id)?' dragging':'')}
+              style={{left:p.x,top:p.y,width:p.width,height:p.height,zIndex:dragged.includes(p.id)?current.cards.length+1:0,
+                borderWidth:p.strokeWidth??2,borderStyle:p.strokeStyle==='none'?'solid':p.strokeStyle??'solid',color:tintColor(p.strokeColor,'stroke'),fontSize:fontSizeCSS(object.fontSize??'s')}} onPointerDown={e=>startCard(e,p.id)}
+              onContextMenu={e=>{e.preventDefault();e.stopPropagation();setSelected([p.id]);setSelectedEdges([]);openMenu(p,e.currentTarget,e.clientX,e.clientY);}}>
+              {['top','right','bottom','left'].map(side=><span key={side} className={'frame-side '+side}/>)}
+              {editingObject===p.id?<input className="frame-title" autoFocus aria-label={ui.whiteboard.frameTitle} defaultValue={title} maxLength={200}
+                onFocus={e=>{if(title===ui.whiteboard.frame)e.currentTarget.select();}} onKeyDown={e=>{e.stopPropagation();if(e.nativeEvent.isComposing)return;if(e.key==='Escape')e.currentTarget.value=title;if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();viewport.current?.focus({preventScroll:true});}}}
+                onBlur={e=>{const name=e.currentTarget.value.trim()||title;setEditingObject('');if(name===title)return;
+                  const base=pendingSave.current??latest.current.board;
+                  save({...base,cards:base.cards.map(item=>item.id===p.id?{...item,object:{...object,title:name}}:item)},ui.whiteboard.frameTitle,base);}}/>:
+                <span className="frame-title" role="button" tabIndex={0} aria-label={ui.whiteboard.renameFrame} onDoubleClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==='Enter'||e.key==='F2'){e.preventDefault();e.stopPropagation();setEditingObject(p.id);}}}>{title}</span>}
+              <button className="resize-handle" aria-label={ui.whiteboard.resizeFrame} onPointerDown={e=>{if(!e.button){onFinish?.();setSelected([p.id]);begin(e,'resize',[p.id]);}}}/>
+            </article>;
+          }
           const savedCard = lookup.get(p.cardId);
           const card=savedCard&&draft?.card.id===savedCard.id?{...savedCard,titleMarkdown:draftTitle}:savedCard, folder = card?parent(card.path):undefined;
           const childBoard = p.folder ? boardLookup.get(p.folder) : undefined;
           const nestedCount = childBoard?.cards.filter(child => child.folder).length ?? 0;
-          const cardCount = (childBoard?.cards.length ?? 0)-nestedCount;
+          const shelf=p.folder?shelfCards.get(p.folder):undefined;
+          const previews=shelf?[...shelf,...(childBoard?.cards.filter(child=>child.folder)??[])]:childBoard?.cards;
+          const cardCount = (previews?.length ?? 0)-nestedCount;
           // Match the CSS grid: 88×34 tiles, 12/8 gaps, 24/12px insets, 80px header and 1px frame.
           const previewCount=Math.max(0,Math.floor((p.width-26)/100))*Math.max(0,Math.floor((p.height-86)/42));
           const text=p.object?.type==='text',pdf=card?.source?.type==='pdf',media=p.object?.type==='image'||pdf||text;
           const lowDetail=adaptiveDetail&&view.zoom<.08&&!selected.includes(p.id)&&active?.id!==p.id&&!p.collapsed&&!text&&!pdf&&!p.folder&&(!!card||p.object?.type==='image')&&(!naturalHeight(p)||measuredHeight(p)!==undefined);
-          return <article key={p.id} data-retained-warming={warming.has(p.id)||undefined} data-retained-preparing={preparingIds.has(p.id)||undefined} data-overview={lowDetail||undefined} data-drop-folder={p.folder} data-drop-kind="board" data-drop-name={childBoard?.name??p.folder?.split('/').at(-1)} data-placement={p.id} className={`board-placement ${media?'board-media': 'board-card'} ${p.object?.type==='image'?'board-image':''} ${text?'board-text':''} ${pdf?'board-pdf-placement':''} ${selected.includes(p.id) ? 'selected' : ''} ${!card && !p.folder && !p.object ? 'missing' : ''} ${p.object?'board-object':''} ${p.object?.type==='text'?'object-shape-'+p.object.shape:''} ${active?.id === p.id ? 'editing' : ''} ${p.collapsed?'collapsed':''} ${naturalHeight(p)?'auto-height':''} ${p.folder?'board-tile':''} ${dragged.includes(p.id)?'dragging':''} ${dragged.includes(p.id)&&gesture.current?.type==='resize'?'resizing':''} ${menu?.placementId===p.id?'menu-open':''}`}
+          return <article key={p.id} data-retained-warming={warming.has(p.id)||undefined} data-retained-preparing={preparingIds.has(p.id)||undefined} data-overview={lowDetail||undefined} data-drop-card={card&&!card.source?card.path:undefined} data-drop-revision={card?.revision} data-drop-folder={p.folder} data-drop-kind={shelf?'folder':'board'} data-drop-name={childBoard?.name??p.folder?.split('/').at(-1)} data-placement={p.id} className={`board-placement ${media?'board-media': 'board-card'} ${p.object?.type==='image'?'board-image':''} ${text?'board-text':''} ${pdf?'board-pdf-placement':''} ${selected.includes(p.id) ? 'selected' : ''} ${!card && !p.folder && !p.object ? 'missing' : ''} ${p.object?'board-object':''} ${p.object?.type==='text'?'object-shape-'+p.object.shape:''} ${active?.id === p.id ? 'editing' : ''} ${p.collapsed?'collapsed':''} ${naturalHeight(p)?'auto-height':''} ${p.folder?'board-tile':''} ${dragged.includes(p.id)?'dragging':''} ${dragged.includes(p.id)&&gesture.current?.type==='resize'?'resizing':''} ${menu?.placementId===p.id?'menu-open':''}`}
             data-height-key={heightKey(p)} data-height-signature={heightSignature(p)} data-text-grow-left={text&&branchEnds.get(p.id)==='right'||undefined} style={{ zIndex:dragged.includes(p.id)?current.cards.length+1:placementsOrder.get(p.id),isolation:'isolate',left: xOf(p), top: p.y, width: text?undefined:pdf?'max-content':objectPreview?.id===p.id?objectPreview.width:p.width,height:lowDetail?heightOf(p):gesture.current?.type==='resize'&&dragged.includes(p.id)&&autoHeight(p)&&!pdf&&!p.collapsed?p.height:p.collapsed||naturalHeight(p)?'auto':p.height, background:pdf&&p.collapsed?tintColor(cardFill(savedCard,p))??'var(--card)':media?'transparent':tintColor(p.folder||p.object?p.fillColor:cardFill(savedCard,p)),...(p.object?.type==='text'?{'--object-border-color':p.strokeColor??'var(--muted)','--object-border-width':(p.strokeWidth??2)+'px','--object-border-style':p.strokeStyle??'solid'}:{}) } as React.CSSProperties}
             onContextMenu={e=>{e.preventDefault();e.stopPropagation();onFinish?.();if(!selected.includes(p.id)){setSelected([p.id]);setSelectedEdges([]);}openMenu(p,e.currentTarget,e.clientX,e.clientY);}} onPointerDown={e => startCard(e, p.id)} onDoubleClick={e=>{
               if((e.target as HTMLElement).closest('button,input,.card-top-row,.pdf-reader,.annotation-rail'))return;
@@ -807,7 +851,7 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
             {!media&&<div className="card-drag-strip" data-tooltip={tooltips.whiteboard.dragCard}/>}
             {!media&&<div className="card-top-row">
               {!p.folder&&card&&<InlineName name={card.name} suffix=".md" tooltip={card.path} onRename={onRename?stem=>onRename(card.id,stem):undefined} onStart={()=>{setSelected([p.id]);onFinish?.();}}/>}
-              <Tool icon="more" className="card-more" label={p.folder?tooltips.whiteboard.whiteboardActions:tooltips.whiteboard.cardActions} aria-haspopup="menu" aria-expanded={menu?.placementId===p.id}
+              <Tool icon="more" className="card-more" label={shelf?tooltips.whiteboard.bookshelfActions:p.folder?tooltips.whiteboard.whiteboardActions:tooltips.whiteboard.cardActions} aria-haspopup="menu" aria-expanded={menu?.placementId===p.id}
               onPointerDown={e=>e.stopPropagation()} onClick={e=>{
                 if(menu?.placementId===p.id){setMenu(null);return;}
                 const rect=e.currentTarget.getBoundingClientRect();openMenu(p,e.currentTarget,rect.right,rect.bottom+4);
@@ -818,11 +862,11 @@ export const Whiteboard = memo(function Whiteboard({ arrangement=DEFAULT_ARRANGE
               {!p.folder && card && folder!==portable(board.folder) && <span className="card-reference" data-tooltip={tooltips.whiteboard.cardReference} aria-label={ui.whiteboard.cardReference}><Icon name="external" size={12}/></span>}
               {p.folder ? <div className="board-tile-body">
                 <div className="board-tile-heading">
-                  <div className="board-tile-title"><DocumentIcon value={icons?.['board:'+portable(p.folder)]} fallback="map" size={18}/><InlineName name={p.folder.split(/[\\/]/).at(-1)!} tooltip={p.folder} onPointerDown={e=>startCard(e,p.id,true)} onStart={onFinish} onRename={onRenameBoard?name=>onRenameBoard(p.folder!,name):undefined}/></div>
-                  <small>{childBoard ? ui.whiteboard.contentsCount(cardCount,nestedCount) : ui.whiteboard.missingWhiteboard}</small>
+                  <div className="board-tile-title"><DocumentIcon value={icons?.['board:'+portable(p.folder)]} fallback={shelf?'book':'map'} size={18}/><InlineName name={p.folder.split(/[\\/]/).at(-1)!} tooltip={p.folder} onPointerDown={e=>startCard(e,p.id,true)} onStart={onFinish} onRename={onRenameBoard?name=>onRenameBoard(p.folder!,name):undefined}/></div>
+                  <small>{childBoard ? ui.whiteboard.contentsCount(cardCount,nestedCount,!!shelf||childBoard.cards.some(child=>child.folder&&shelfCards.has(child.folder))) : ui.whiteboard.missingWhiteboard}</small>
                 </div>
                 <div className="board-tile-contents" aria-label={ui.whiteboard.whiteboardContentsPreview}>
-                  {childBoard?.cards.slice(0,previewCount).map(child => <span className="board-tile-item" key={child.id} style={{background:tintColor(child.folder?child.fillColor:cardFill(lookup.get(child.cardId),child))}}>{(child.folder||icons?.['card:'+child.cardId])&&<DocumentIcon value={icons?.[child.folder?'board:'+portable(child.folder):'card:'+child.cardId]} fallback={child.folder?'map':'note'} size={12}/>}<span>{child.folder?.split(/[\\/]/).at(-1)||lookup.get(child.cardId)?.title||lookup.get(child.cardId)?.name||ui.whiteboard.missingCard}</span></span>)}
+                  {previews?.slice(0,previewCount).map(child => <span className="board-tile-item" key={child.id} style={{background:tintColor(child.folder?child.fillColor:cardFill(lookup.get(child.cardId),child))}}>{(child.folder||icons?.['card:'+child.cardId])&&<DocumentIcon value={icons?.[child.folder?'board:'+portable(child.folder):'card:'+child.cardId]} fallback={child.folder?shelfCards.has(child.folder)?'book':'map':'note'} size={12}/>}<span>{child.object?.type==='frame'?child.object.title:child.folder?.split(/[\\/]/).at(-1)||lookup.get(child.cardId)?.title||lookup.get(child.cardId)?.name||ui.whiteboard.missingCard}</span></span>)}
                 </div>
               </div> : active?.id === p.id && draft ? <div className="card-editor">
                 <CardEditor id={draft.card.id} onTitleDone={onTitleDone} canvas zoom={view.zoom} path={draft.card.path} body={draft.body} cards={cards} onEdit={onEdit!} autofocus focusPoint={focusPoint}/>

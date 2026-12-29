@@ -4,7 +4,7 @@ import {type Rule,type FieldRef,fieldKeys,resolveField,validateRule,validateView
 import {multipleChoices} from '../tags';
 
 // Only fixed SQL fragments and bound values cross this compiler boundary.
-export function compileView(source:string,id:string,tags:TagInfo[]){
+export function compileView(source:string,id:string,tags:TagInfo[],scope?:{folder:string;search?:string}){
   const block=parseViewBlock(source),view=block.views.find(v=>v.id===id);
   if(!view)throw new Error(viewText.errors.notFound);validateView(view,tags);
   if(block.query.where)validateRule(block.query.where,tags);
@@ -38,7 +38,14 @@ export function compileView(source:string,id:string,tags:TagInfo[]){
     }).join(op==='empty'||op==='missing'?' AND ':' OR ')+')';
   }
   function condition(rule?:Rule):string {if(!rule)return '1';if('all'in rule)return rule.all.length?'('+rule.all.map(condition).join(' AND ')+')':'1';if('any'in rule)return rule.any.length?'('+rule.any.map(condition).join(' OR ')+')':'0';if('not'in rule)return '(NOT '+condition(rule.not)+')';return leaf(rule);}
-  const queryWhere=condition(block.query.where),queryArgs=[...args],where=queryWhere+' AND '+condition(view.filter),whereArgs=[...args];
+  const predicates=[condition(block.query.where)];
+  if(scope){
+    if(!block.includeSubfolders)predicates.push('c.folder='+bind(scope.folder));
+    else if(scope.folder)predicates.push(compare('c.folder','under',scope.folder));
+    const term=scope.search?.trim();
+    if(term)predicates.push('('+['c.name','c.title','c.searchText'].map(field=>compare(field,'contains',term)).join(' OR ')+')');
+  }
+  const queryWhere=predicates.join(' AND '),queryArgs=[...args],where=queryWhere+' AND '+condition(view.filter),whereArgs=[...args];
   const sort=typeof view.sort==='object'?view.sort:undefined;
   function sortValue(ref:FieldRef){return fieldKeys(ref).map(key=>{
     const column=file(key);if(column)return column;

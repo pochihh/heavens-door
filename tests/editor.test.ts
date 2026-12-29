@@ -210,7 +210,7 @@ test('Better Edit image rows and non-destructive crops retain their portable HTM
     assert.ok(cardMarkdown(editor).includes(row),'keep source, crop offsets, caption, row and placeholder unchanged');
     const html=previewHtml(row,'Research/note.md'),template=document.createElement('template');template.innerHTML=html;
     assert.equal(template.content.querySelector('img')?.getAttribute('src'),'heavens-asset://vault/Research/_assets/photo.png');
-    assert.ok(html.includes('border-radius: 50%'));assert.ok(html.includes('margin-left: -80px'));assert.ok(html.includes('display: flex'));
+    assert.ok(html.includes('border-radius: 50%'));const offset=template.content.querySelector('img')!.style.marginLeft;assert.ok(offset.endsWith('%')&&Math.abs(parseFloat(offset)+100/3)<.01);assert.ok(template.content.querySelector<HTMLElement>('.image-clip')!.style.aspectRatio);assert.ok(html.includes('display: flex'));
   }finally{editor.destroy();}
 });
 
@@ -298,6 +298,24 @@ test('single-image rows render as an ordinary image and lose row HTML when saved
 });
 
 
+test('empty bullets retain list structure through preview, reopen and continued typing',async()=>{
+ const dom=new JSDOM('<!doctype html><body></body>');windows.push(dom);Object.assign(globalThis,{window:dom.window,document:dom.window.document,Node:dom.window.Node,HTMLElement:dom.window.HTMLElement,MutationObserver:dom.window.MutationObserver,getComputedStyle:dom.window.getComputedStyle});Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});window.door={assetUrl:p=>p} as typeof window.door;
+ const {extensions,cardMarkdown}=await import('../src/renderer/editor-schema'),{withCardTitle}=await import('../src/card-title'),{preview}=await import('../src/renderer/markdown');
+ for(const body of ['- ','+ ','* ','-\t','   -   ','- \n\nTail','- \n- Filled','- Filled\n- ','- \n\n- [ ] Task']){
+  const editor=new Editor({extensions:extensions('empty.md'),content:withCardTitle(body),contentType:'markdown'});
+  try{
+   const shown=document.createElement('div');shown.innerHTML=preview(body,'empty.md');const empty=[...shown.querySelectorAll('li:not([data-checked])')].filter(item=>!item.textContent?.trim()).length;
+   assert.ok(empty>0,body);assert.equal(editor.view.dom.querySelectorAll('li:not([data-checked])').length,shown.querySelectorAll('li:not([data-checked])').length,body);editor.state.doc.check();
+   const saved=cardMarkdown(editor),reopened=new Editor({extensions:extensions('empty.md'),content:withCardTitle(saved),contentType:'markdown'});
+   try{assert.deepEqual(reopened.getJSON(),editor.getJSON(),body);let position=0;reopened.state.doc.descendants((node,pos,parent)=>{if(!position&&node.type.name==='paragraph'&&!node.content.size&&parent?.type.name==='listItem')position=pos+1;});assert.ok(position>0,body);reopened.commands.setTextSelection(position);reopened.commands.insertContent({type:'text',text:'test'});assert.equal(reopened.isActive('bulletList'),true);assert.match(cardMarkdown(reopened),/^[ \t]*- test$/m);assert.doesNotMatch(cardMarkdown(reopened),/^[ \t]*\\- test$/m);}finally{reopened.destroy();}
+  }finally{editor.destroy();}
+ }
+ for(const body of ['\\- ','\\- literal','-5','--option','```text\n- \n```']){
+  const editor=new Editor({extensions:extensions('literal.md'),content:withCardTitle(body),contentType:'markdown'});
+  try{assert.equal(editor.view.dom.querySelectorAll('li').length,0,body);const reopened=new Editor({extensions:extensions('literal.md'),content:withCardTitle(cardMarkdown(editor)),contentType:'markdown'});try{assert.deepEqual(reopened.getJSON(),editor.getJSON(),body);}finally{reopened.destroy();}}finally{editor.destroy();}
+ }
+});
+
 test('an empty final task stays a checkbox in a mixed list before another block',async()=>{
  const dom=new JSDOM('<body></body>');windows.push(dom);Object.assign(globalThis,{window:dom.window,document:dom.window.document,Node:dom.window.Node,HTMLElement:dom.window.HTMLElement,MutationObserver:dom.window.MutationObserver,getComputedStyle:dom.window.getComputedStyle});Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
  const {extensions,cardMarkdown}=await import('../src/renderer/editor-schema');
@@ -354,4 +372,17 @@ test('preview gives nested list text the same blocks and explicit breaks as the 
     const items=[...shown.querySelectorAll('li')];assert.equal(items.length,3);assert.ok(items.every(item=>item.firstElementChild?.tagName==='P'));assert.equal(items[0].querySelector(':scope > p')!.textContent,'Parent');assert.equal(items[1].querySelector(':scope > p')!.textContent,'Long nested text');assert.equal(items[2].querySelector(':scope > p')!.innerHTML,'First<br>second');
     assert.equal(shown.lastElementChild!.textContent,editor.state.doc.lastChild!.textContent);assert.equal(shown.querySelector('strong')!.textContent,'nested');assert.equal(shown.querySelectorAll('br').length,1);
   }finally{editor.destroy();}
+});
+
+
+test('Mermaid remains a portable code block, including invalid and empty source',async()=>{
+ const dom=new JSDOM('<!doctype html><html><body></body></html>');windows.push(dom);
+ Object.assign(globalThis,{window:dom.window,document:dom.window.document,Node:dom.window.Node,HTMLElement:dom.window.HTMLElement,MutationObserver:dom.window.MutationObserver,getComputedStyle:dom.window.getComputedStyle});
+ Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});window.door={assetUrl:path=>path} as typeof window.door;
+ const {extensions,cardMarkdown}=await import('../src/renderer/editor-schema'),{preview,unsupported}=await import('../src/renderer/markdown'),{codeLanguages}=await import('../src/renderer/code-highlight');
+ assert.ok(codeLanguages.includes('mermaid'));
+ for(const source of ['flowchart LR\nA[One] --> B[Two]','mindmap\n  root((Ideas))\n    First\n    Second','flowchart LR\nA --> [','']){
+  const body='# Diagram\n\n```mermaid\n'+source+'\n```',editor=new Editor({extensions:extensions('Diagram.md'),content:body,contentType:'markdown'});
+  try{const block=editor.state.doc.child(1);assert.equal(block.type.name,'codeBlock');assert.equal(block.attrs.language,'mermaid');assert.equal(block.textContent,source);assert.equal(unsupported(body),false);const saved=cardMarkdown(editor);assert.ok(saved.includes('```mermaid'));editor.commands.setContent(saved,{contentType:'markdown'});assert.equal(editor.state.doc.child(1).textContent,source);const html=preview(saved,'Diagram.md');assert.match(html,/language-mermaid/);assert.doesNotMatch(html,/editor-code-block/);}finally{editor.destroy();}
+ }
 });

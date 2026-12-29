@@ -103,7 +103,7 @@ test('Style View groups mixed selections by type and scopes each section to its 
   const dom=new JSDOM('<div id="root"></div>');Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
   let board:Board={path:'b.whiteboard',folder:'',name:'B',revision:'r',cards:[{id:'a',cardId:'a',x:0,y:0,width:300,height:200},{id:'b',cardId:'b',x:500,y:0,width:300,height:200,folder:'Child'}],edges:[{id:'e',from:'a',to:'b',strokeColor:'#e03131'}]};
   let saved:Board|undefined,fill:{ids:string[];color:string|undefined}|undefined;
-  const session={board:async(b:Board)=>{saved=b;board=b;},fillCards:async(ids:string[],color:string|undefined,b?:Board)=>{fill={ids,color};if(b)saved=b;}} as Pick<Session,'board'|'fillCards'>;
+  const session={pendingBoard:(b:Board)=>b,board:async(b:Board)=>{saved=b;board=b;},fillCards:async(ids:string[],color:string|undefined,b?:Board)=>{fill={ids,color};if(b)saved=b;}} as Pick<Session,'board'|'fillCards'|'pendingBoard'>;
   const root=createRoot(document.getElementById('root')!);
   const render=async(cards:string[],edges:string[])=>act(async()=>root.render(<StyleView board={board} selection={{path:board.path,cards,edges}} session={session}/>));
   const labels=()=>[...document.querySelectorAll('legend')].map(n=>n.textContent);
@@ -183,20 +183,35 @@ test('Style View groups mixed selections by type and scopes each section to its 
 });
 
 
-test('Style separates card, plain Text, shapes, images and edges, including mixed text sizes',async()=>{
+test('Style separates cards, plain Text, shapes, frames, images and edges, including mixed sizes',async()=>{
   const dom=new JSDOM('<div id="root"></div>');Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
   const placement={x:0,y:0,width:300,height:200};let board:Board={path:'b.whiteboard',folder:'',name:'B',revision:'r',cards:[
     {...placement,id:'card',cardId:'source'},
     {...placement,id:'plain',cardId:'',fillColor:'#8aa5c5',object:{type:'text',shape:'none',text:'Plain',fontSize:20}},
     {...placement,id:'shape',cardId:'',fillColor:'#91aa8b',object:{type:'text',shape:'rounded',text:'Shape',fontSize:30}},
     {...placement,id:'image',cardId:'',object:{type:'image',html:'<div data-better-edit-image="placeholder"></div>'}},
+    {...placement,id:'frame',cardId:'',object:{type:'frame',title:'First'}},
+    {...placement,id:'frame2',cardId:'',object:{type:'frame',title:'Second'}},
   ],edges:[{id:'e',from:'card',to:'plain'}]};let filled:string[]=[];
-  const session={board:async(b:Board)=>{board=b;},fillCards:async(ids:string[])=>{filled=ids;}} as Pick<Session,'board'|'fillCards'>,root=createRoot(document.getElementById('root')!);
+  const session={pendingBoard:(b:Board)=>b,board:async(b:Board)=>{board=b;},fillCards:async(ids:string[])=>{filled=ids;}} as Pick<Session,'board'|'fillCards'|'pendingBoard'>,root=createRoot(document.getElementById('root')!);
   const render=async(ids=board.cards.map(p=>p.id))=>act(async()=>root.render(<StyleView board={board} selection={{path:board.path,cards:ids,edges:['e']}} session={session}/>));
   const group=(name:string)=>document.querySelector<HTMLElement>(`.style-group[aria-label="${name}"]`)!;
   try{
-    await render();assert.deepEqual([...document.querySelectorAll('.style-group')].map(g=>g.getAttribute('aria-label')),['Cards · 1 selected','Text · 2 selected','Images · 1 selected','Edges · 1 selected']);
+    await render();assert.deepEqual([...document.querySelectorAll('.style-group')].map(g=>g.getAttribute('aria-label')),['Cards · 1 selected','Text · 2 selected','Frames · 2 selected','Images · 1 selected','Edges · 1 selected']);
     assert.equal(group('Images · 1 selected').querySelector('fieldset,input'),null);
+    const frames=group('Frames · 2 selected');
+    assert.deepEqual([...frames.querySelectorAll('legend')].map(l=>l.textContent),['Line color','Line style','Line width','Font size']);
+    const frameSizes=frames.querySelector('[aria-label="Font size"]')!;
+    assert.deepEqual([...frameSizes.querySelectorAll('button')].map(b=>b.textContent),['S','M','L','XL']);
+    assert.equal(frameSizes.querySelector('[aria-pressed=true]')?.textContent,'S');
+    await act(async()=>frameSizes.querySelector<HTMLButtonElement>('[aria-label="XL"]')!.click());
+    assert.deepEqual(board.cards.flatMap(p=>p.object?.type==='frame'?[p.object.fontSize]:[]),['xl','xl']);
+    assert.equal(board.edges[0].labelSize,undefined);
+    await render();
+    await act(async()=>frames.querySelector<HTMLButtonElement>('[aria-label="Dotted"]')!.click());
+    assert.deepEqual(board.cards.filter(p=>p.strokeStyle==='dotted').map(p=>p.id),['frame','frame2']);
+    assert.equal(board.edges[0].strokeStyle,undefined);
+    await render();
     const size=()=>group('Text · 2 selected').querySelector('[aria-label="Font size"]')!;
     assert.equal(size().querySelectorAll('[aria-pressed=true]').length,0,'mixed and legacy sizes are not converted on selection');
     assert.equal(group('Text · 2 selected').querySelector('input[type=number]'),null);
@@ -319,4 +334,14 @@ test('PDF mentions retain each source note for relative, ID and wiki links witho
  // An old disposable index is rebuilt without changing source documents.
  w.close();const db=new DatabaseSync(join(cache,'index.sqlite'));db.exec('DROP TABLE links; CREATE TABLE links(source TEXT,target TEXT); PRAGMA user_version=8;');db.close();w=await Workspace.open(root,cache);assert.deepEqual(mentions(),expected);assert.equal((await w.card(asset.path)).body,body);
  const current=await w.card(asset.path);await w.saveCard(asset.path,withAnnotations('# Paper',[{id:'second',kind:'highlight',text:'No link remains'}]),current.revision);assert.deepEqual(mentions(),[]);
+});
+
+test('frame edges keep outward tangents even for enclosed elements',async()=>{
+ const {edgeGeometry,sides}=await import('../src/renderer/edge-geometry');
+ const frame:import('../src/shared').Placement={id:'frame',cardId:'',x:0,y:0,width:800,height:600,object:{type:'frame',title:'Group'}},card:import('../src/shared').Placement={id:'card',cardId:'a',x:200,y:180,width:200,height:160},height=(p:import('../src/shared').Placement)=>p.height;
+ for(const side of sides){
+  const edge:Edge={id:'edge',from:frame.id,to:card.id,fromSide:side,toSide:side,fromArrowhead:'arrow',toArrowhead:'arrow'},normal=side==='left'?{x:-1,y:0}:side==='right'?{x:1,y:0}:side==='top'?{x:0,y:-1}:{x:0,y:1};
+  const g=edgeGeometry(edge,frame,card,height),first=g.samples[1];assert.ok((first.x-g.start.x)*normal.x+(first.y-g.start.y)*normal.y>0);
+  const reverse=edgeGeometry({...edge,from:card.id,to:frame.id},card,frame,height),last=reverse.samples.at(-2)!;assert.ok((last.x-reverse.end.x)*normal.x+(last.y-reverse.end.y)*normal.y>0);
+ }
 });

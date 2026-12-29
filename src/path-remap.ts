@@ -7,7 +7,8 @@ export function remapPath(path:string,from:string,to:string) {
 }
 export function remapFilePath(path:string,from:string,to:string) {
   const p=path.replaceAll('\\','/'),a=from.replaceAll('\\','/'),b=to.replaceAll('\\','/');
-  return p===a+'/'+a.split('/').at(-1)+'.whiteboard'?b+'/'+b.split('/').at(-1)+'.whiteboard':remapPath(path,from,to);
+  for(const ext of ['.whiteboard','.bookshelf'])if(p===a+'/'+a.split('/').at(-1)+ext)return b+'/'+b.split('/').at(-1)+ext;
+  return remapPath(path,from,to);
 }
 export function remapKey(key:string,from:string,to:string) {
   return key.replace(/^(board|file|tag):(.*)$/,(_all,kind,path)=>kind+':'+(kind==='file'?remapFilePath(path,from,to):remapPath(path,from,to)));
